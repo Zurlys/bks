@@ -346,12 +346,3 @@ func firstLine(cmd *exec.Cmd) string {
 	line, _, _ := strings.Cut(string(out), "\n")
 	return line
 }
-
-func grepLine(s, sub string) string {
-	for _, l := range strings.Split(s, "\n") {
-		if strings.Contains(l, sub) {
-			return strings.TrimSpace(l)
-		}
-	}
-	return "(none)"
-}

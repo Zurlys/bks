@@ -484,3 +484,38 @@ func TestExpiredKeyExtendedThenSaves(t *testing.T) {
 		t.Fatalf("entries: %d", len(got.Vault.Entries))
 	}
 }
+
+// The passphrase drill: only with Touch ID, the first check starts the
+// clock, it is due after the interval, and a GPG unlock resets it.
+func TestPassphraseDrillClock(t *testing.T) {
+	e := newEnv(t)
+	e.init(t)
+	now := time.Now()
+	e.s.Now = func() time.Time { return now }
+	if _, due := e.s.PassphraseDue(30 * 24 * time.Hour); due {
+		t.Fatal("due without Touch ID")
+	}
+	sealer := &fakeSealer{}
+	if err := e.s.EnrollTouchID(ctx, mustUnlock(t, e.s), sealer); err != nil {
+		t.Fatal(err)
+	}
+	// mustUnlock was a GPG unlock: the clock runs from it
+	now = now.Add(29 * 24 * time.Hour)
+	if _, due := e.s.PassphraseDue(30 * 24 * time.Hour); due {
+		t.Fatal("due after 29 days")
+	}
+	now = now.Add(2 * 24 * time.Hour)
+	if days, due := e.s.PassphraseDue(30 * 24 * time.Hour); !due || days != 31 {
+		t.Fatalf("after 31 days: %d %v", days, due)
+	}
+	if _, err := e.s.UnlockTouchID(ctx, sealer); err != nil {
+		t.Fatal(err)
+	}
+	if _, due := e.s.PassphraseDue(30 * 24 * time.Hour); !due {
+		t.Fatal("a Touch ID unlock reset the drill")
+	}
+	mustUnlock(t, e.s)
+	if _, due := e.s.PassphraseDue(30 * 24 * time.Hour); due {
+		t.Fatal("a GPG unlock did not reset the drill")
+	}
+}

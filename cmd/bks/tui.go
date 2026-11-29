@@ -21,6 +21,10 @@ import (
 	"github.com/Zurlys/bks/internal/vaults"
 )
 
+// passphraseDrill is how long Touch ID may do every unlock before bks asks
+// for the GPG passphrase once.
+const passphraseDrill = 30 * 24 * time.Hour
+
 // lockedEnv carries the lock reason into the re-executed process;
 // switchEnv the name of the vault left with ctrl-v.
 const (
@@ -81,6 +85,14 @@ func cmdTUI(ctx context.Context, sel string) error {
 	defer func() { s.Warn = warn }()
 
 	var sess *store.Session
+	// The passphrase drill: Touch ID does the daily unlocks, so now and then
+	// ask for the GPG passphrase, while forgetting it costs nothing yet.
+	drill := false
+	if days, due := s.PassphraseDue(passphraseDrill); due && reason == "" {
+		fmt.Fprintf(os.Stderr, "bks: you last typed your GPG passphrase %d days ago. bks asks for it now and then, so you still know it\n"+
+			"     when Touch ID cannot help (a new Mac, changed fingerprints). Cancel to use Touch ID this time.\n", days)
+		drill = true
+	}
 	for {
 		choice := byte('u')
 		if reason != "" {
@@ -90,6 +102,16 @@ func cmdTUI(ctx context.Context, sel string) error {
 		}
 		warnings = nil // only the warnings of the attempt that succeeds
 		var err error
+		if drill {
+			drill = false
+			fmt.Fprintln(os.Stderr, "bks: unlocking with GPG (a passphrase window opens)…")
+			if sess, err = s.UnlockGPG(ctx); err == nil {
+				break
+			}
+			fmt.Fprintf(os.Stderr, "bks: the GPG unlock did not work (%s). Using Touch ID this time; if you no longer know\n"+
+				"     the passphrase, see \"When something goes wrong\" in the README while Touch ID still works.\n", firstLine(err.Error()))
+			choice = 'u'
+		}
 		if choice == 'g' || !s.TouchIDEnrolled() {
 			fmt.Fprintln(os.Stderr, "bks: unlocking with GPG (a passphrase window opens)…")
 			sess, err = s.UnlockGPG(ctx)

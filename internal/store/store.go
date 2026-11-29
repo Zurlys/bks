@@ -158,7 +158,34 @@ func (s *Store) UnlockGPG(ctx context.Context) (*Session, error) {
 	if derr != nil {
 		return nil, derr
 	}
-	return s.open(ctx, ct, pt, "", readOnly)
+	sess, err := s.open(ctx, ct, pt, "", readOnly)
+	if err == nil {
+		if d, derr := s.loadDevice(); derr == nil {
+			d.GPGUnlocked = s.Now().UTC()
+			_ = s.saveDevice(d) // only the drill's clock
+		}
+	}
+	return sess, err
+}
+
+// PassphraseDue reports whether the GPG passphrase was last used to unlock
+// more than every ago on this Mac, while Touch ID does the daily unlocks:
+// asking for it now and then keeps it remembered for when Touch ID cannot
+// help (a new Mac, changed fingerprints). The first call only starts the
+// clock.
+func (s *Store) PassphraseDue(every time.Duration) (days int, due bool) {
+	d, err := s.loadDevice()
+	if err != nil || d.TouchID == nil || d.Pin == "" {
+		return 0, false
+	}
+	now := s.Now()
+	if d.GPGUnlocked.IsZero() {
+		d.GPGUnlocked = now.UTC()
+		_ = s.saveDevice(d)
+		return 0, false
+	}
+	since := now.Sub(d.GPGUnlocked)
+	return int(since.Hours() / 24), since >= every
 }
 
 // UnlockWithSecret opens the vault through door 2 with the unlock secret U
@@ -572,6 +599,9 @@ func (s *Store) RecipientKey(ctx context.Context, r vault.Recipient) (gpg.Key, e
 type device struct {
 	Pin     string   `json:"unlock_secret_sha256"`
 	TouchID *touchID `json:"touch_id,omitempty"`
+	// GPGUnlocked is the last unlock with the GPG key (its passphrase), for
+	// the passphrase drill.
+	GPGUnlocked time.Time `json:"gpg_unlocked,omitempty"`
 }
 
 // touchID is U sealed to this Mac's Secure Enclave; useless elsewhere.
