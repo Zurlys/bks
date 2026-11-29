@@ -18,7 +18,6 @@ func NewSecret() ([]byte, error) {
 //   - per entry, the newer `updated` wins;
 //   - a tombstone removes an entry unless the entry was edited after the
 //     deletion;
-//   - settings: the newer settings_updated wins;
 //   - recipients: union by subkey, a's first — only when unionRecipients is
 //     set. A copy from before an unlock-secret rotation must not bring back
 //     a recipient that was removed (removal always rotates).
@@ -61,10 +60,6 @@ func Merge(a, b *Vault, unionRecipients bool) (out *Vault, changed bool) {
 			continue
 		}
 		m.Entries = append(m.Entries, e)
-	}
-
-	if b.SettingsUpdated.After(a.SettingsUpdated) {
-		m.Settings, m.SettingsUpdated = b.Settings, b.SettingsUpdated
 	}
 
 	m.Recipients = append([]Recipient(nil), a.Recipients...)

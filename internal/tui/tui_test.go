@@ -52,14 +52,11 @@ type harness struct {
 	genPW   string
 }
 
-func newHarness(t *testing.T, settings ...func(*vault.Settings)) *harness {
+func newHarness(t *testing.T, opts ...func(*Options)) *harness {
 	t.Helper()
 	v, err := vault.New([]vault.Recipient{{Label: "t", Subkey: strings.Repeat("A", 40), PubKey: "k"}}, time.Now())
 	if err != nil {
 		t.Fatal(err)
-	}
-	for _, s := range settings {
-		s(&v.Settings)
 	}
 	h := &harness{t: t, clip: &fakeClipboard{}, clock: &fakeClock{t: time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)}, pw: map[string]string{}}
 	for _, e := range []vault.Entry{
@@ -75,10 +72,14 @@ func newHarness(t *testing.T, settings ...func(*vault.Settings)) *harness {
 		}
 	}
 	h.genPW = "gen-" + secret(t)
-	h.m = New(Options{Vault: v, Clipboard: h.clip, Now: h.clock.now,
+	o := Options{Vault: v, Clipboard: h.clip, Now: h.clock.now,
 		Save:     func() error { h.saves++; return h.saveErr },
 		Generate: func() (string, error) { return h.genPW, nil },
-	})
+	}
+	for _, f := range opts {
+		f(&o)
+	}
+	h.m = New(o)
 	h.send(tea.WindowSizeMsg{Width: 110, Height: 30})
 	return h
 }
@@ -234,7 +235,7 @@ func TestLockTriggers(t *testing.T) {
 }
 
 func TestMaxUnlockedLocksEvenWhenActive(t *testing.T) {
-	h := newHarness(t, func(s *vault.Settings) { s.MaxUnlocked = "2m" })
+	h := newHarness(t, func(o *Options) { o.MaxUnlocked = 2 * time.Minute })
 	for i := 0; i < 200 && !isQuit(h.m); i++ {
 		h.typ("x") // keep it busy: idle never fires
 		h.key(tea.KeyBackspace)

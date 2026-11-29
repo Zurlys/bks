@@ -185,7 +185,8 @@ func TestFakeRotationRefused(t *testing.T) {
 	e := newEnv(t)
 	sess := e.init(t)
 	forged, _ := vault.New(sess.Vault.Recipients, time.Now())
-	forged.PrevUnlockSecret, _ = vault.NewSecret()
+	other, _ := vault.NewSecret()
+	forged.PrevUnlockSecrets = [][]byte{other}
 	pt, _ := forged.Marshal()
 	ct, _ := e.s.BKS.Encrypt(ctx, pt, []string{e.key.Subkey}, forged.Passphrase())
 	os.WriteFile(e.s.VaultPath, ct, 0o600)
@@ -216,7 +217,7 @@ func TestRemoveRecipientRotatesAndStaysRemoved(t *testing.T) {
 	if err != nil || removed.Subkey != backup.Subkey {
 		t.Fatalf("remove: %+v %v", removed, err)
 	}
-	if bytes.Equal(sess.Vault.UnlockSecret, oldSecret) || !bytes.Equal(sess.Vault.PrevUnlockSecret, oldSecret) {
+	if bytes.Equal(sess.Vault.UnlockSecret, oldSecret) || len(sess.Vault.PrevUnlockSecrets) == 0 || !bytes.Equal(sess.Vault.PrevUnlockSecrets[0], oldSecret) {
 		t.Fatal("removing a recipient did not rotate the unlock secret")
 	}
 	// the backup key no longer opens the new file
@@ -266,4 +267,60 @@ type gpgHome struct{ dir string }
 
 func (g gpgHome) decrypt(path string) ([]byte, error) {
 	return execGPG(g.dir, "--decrypt", path)
+}
+
+// A Mac that was away through two rotations, with an edit the shared file
+// never got, accepts the vault after asking and keeps its edit.
+func TestTwoRotationsWhileAway(t *testing.T) {
+	e := newEnv(t)
+	sess := e.init(t)
+	b := secondMac(t, e)
+	bs, err := b.UnlockGPG(ctx) // B pins the original secret
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(e.s.VaultPath)
+	addEntry(t, bs.Vault, "made on B")
+	if err := b.Save(ctx, bs); err != nil {
+		t.Fatal(err)
+	}
+	// B's edit reached only B (its last good copy): the shared file goes
+	// back to what A has.
+	if err := os.WriteFile(e.s.VaultPath, before, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := e.s.Rotate(ctx, sess); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asked := ""
+	b.Confirm = func(q string) bool { asked = q; return true }
+	got, err := b.UnlockGPG(ctx)
+	if err != nil {
+		t.Fatalf("after two rotations: %v", err)
+	}
+	if !strings.Contains(asked, "rotated") {
+		t.Fatalf("not asked about the rotation: %q", asked)
+	}
+	if !strings.Contains(titlesOf(got.Vault), "made on B") {
+		t.Fatalf("B's edit lost: %q", titlesOf(got.Vault))
+	}
+	if again, err := e.s.UnlockGPG(ctx); err != nil || !strings.Contains(titlesOf(again.Vault), "made on B") {
+		t.Fatalf("A does not see B's edit: %v", err)
+	}
+}
+
+// A forged vault's error says how to re-trust a file that is really yours.
+func TestForgedSaysHowToRetrust(t *testing.T) {
+	e := newEnv(t)
+	sess := e.init(t)
+	forged, _ := vault.New(sess.Vault.Recipients, time.Now())
+	pt, _ := forged.Marshal()
+	ct, _ := e.s.BKS.Encrypt(ctx, pt, []string{e.key.Subkey}, forged.Passphrase())
+	os.WriteFile(e.s.VaultPath, ct, 0o600)
+	_, err := e.s.UnlockGPG(ctx)
+	if !errors.Is(err, ErrForged) || !strings.Contains(err.Error(), "device.json") {
+		t.Fatalf("got %v", err)
+	}
 }

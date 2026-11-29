@@ -32,12 +32,22 @@ const (
 )
 
 // Options configure a Model.
+// Fixed timings: bks has no settings.
+const (
+	IdleLock       = 5 * time.Minute  // lock after this long without a key
+	MaxUnlocked    = 8 * time.Hour    // lock after this long, whatever happens
+	ClipboardClear = 30 * time.Second // clear a copied secret after this long
+)
+
 type Options struct {
 	Vault *vault.Vault
 	// Name is the vault's name, shown in the header (empty: none).
 	Name string
 	// CanSwitch: there are other vaults; ctrl-v ends the UI to switch.
 	CanSwitch bool
+	// IdleLock, MaxUnlocked and ClipboardClear override the fixed timings
+	// (tests only; zero: the defaults below).
+	IdleLock, MaxUnlocked, ClipboardClear time.Duration
 	// Version is shown at the bottom right (empty: none).
 	Version    string
 	Clipboard  clipboard.Clipboard
@@ -144,9 +154,9 @@ func New(opt Options) Model {
 	q.Focus()
 	m := Model{
 		opt:       opt,
-		idle:      duration(opt.Vault.Settings.IdleLock, 5*time.Minute),
-		maxOpen:   duration(opt.Vault.Settings.MaxUnlocked, 8*time.Hour),
-		clearing:  duration(opt.Vault.Settings.ClipboardClear, 30*time.Second),
+		idle:      orDefault(opt.IdleLock, IdleLock),
+		maxOpen:   orDefault(opt.MaxUnlocked, MaxUnlocked),
+		clearing:  orDefault(opt.ClipboardClear, ClipboardClear),
 		query:     q,
 		lastInput: now,
 		lastTick:  now,
@@ -158,8 +168,8 @@ func New(opt Options) Model {
 	return m
 }
 
-func duration(s string, def time.Duration) time.Duration {
-	if d, err := time.ParseDuration(s); err == nil && d > 0 {
+func orDefault(d, def time.Duration) time.Duration {
+	if d > 0 {
 		return d
 	}
 	return def

@@ -1,5 +1,5 @@
-// Package vault is the decrypted vault: entries, recipients, settings and the
-// unlock secret U. It knows nothing about files or gpg.
+// Package vault is the decrypted vault: entries, recipients and the unlock
+// secret U. It knows nothing about files or gpg.
 package vault
 
 import (
@@ -17,23 +17,35 @@ import (
 	"github.com/Zurlys/bks/internal/otp"
 )
 
-// Format is the vault JSON format version.
-const Format = 1
+// Format is the vault JSON format version. Any new field bumps it: an older
+// bks then refuses the vault ("upgrade bks") instead of silently dropping
+// what it does not know when it saves.
+//
+// 1: v0.1.0-alpha.1..3. 2: a list of previous unlock secrets; no settings.
+const Format = 2
 
 const secretLen = 32
+
+// keepSecrets is how many previous unlock secrets a vault keeps, so a Mac
+// that was offline through that many rotations can still accept the vault.
+// Each one also lets an older copy of the vault be merged (see SECURITY.md).
+const keepSecrets = 3
+
+// ErrNewerFormat: the vault was written by a newer bks.
+var ErrNewerFormat = errors.New("this vault was written by a newer bks: upgrade bks to open it")
 
 // Vault is the plaintext inside vault.gpg.
 type Vault struct {
 	Format int `json:"format"`
 	// UnlockSecret is U: the random secret behind door 2 (Touch ID). It is
 	// stored here so that after a GPG unlock bks can rewrite door 2.
-	UnlockSecret     []byte      `json:"unlock_secret"`
-	PrevUnlockSecret []byte      `json:"prev_unlock_secret,omitempty"`
-	Recipients       []Recipient `json:"recipients"`
-	Settings         Settings    `json:"settings"`
-	SettingsUpdated  time.Time   `json:"settings_updated"`
-	Entries          []Entry     `json:"entries"`
-	Tombstones       []Tombstone `json:"tombstones,omitempty"`
+	UnlockSecret []byte `json:"unlock_secret"`
+	// PrevUnlockSecrets are the secrets before the last rotations, newest
+	// first, at most keepSecrets.
+	PrevUnlockSecrets [][]byte    `json:"prev_unlock_secrets,omitempty"`
+	Recipients        []Recipient `json:"recipients"`
+	Entries           []Entry     `json:"entries"`
+	Tombstones        []Tombstone `json:"tombstones,omitempty"`
 }
 
 // Recipient is a GPG encryption subkey that opens door 1.
@@ -42,16 +54,6 @@ type Recipient struct {
 	Subkey string `json:"subkey"` // full fingerprint of the exact encryption subkey
 	PubKey string `json:"pubkey"` // armored public key, imported into bks's own keyring
 }
-
-// Settings are synced with the vault.
-type Settings struct {
-	IdleLock       string `json:"idle_lock"`
-	MaxUnlocked    string `json:"max_unlocked"`
-	ClipboardClear string `json:"clipboard_clear"`
-}
-
-// DefaultSettings are used for new vaults.
-var DefaultSettings = Settings{IdleLock: "5m", MaxUnlocked: "8h", ClipboardClear: "30s"}
 
 // Entry is one login.
 type Entry struct {
@@ -98,12 +100,10 @@ func New(recipients []Recipient, now time.Time) (*Vault, error) {
 		return nil, err
 	}
 	v := &Vault{
-		Format:          Format,
-		UnlockSecret:    u,
-		Recipients:      recipients,
-		Settings:        DefaultSettings,
-		SettingsUpdated: now.UTC(),
-		Entries:         []Entry{},
+		Format:       Format,
+		UnlockSecret: u,
+		Recipients:   recipients,
+		Entries:      []Entry{},
 	}
 	return v, v.Validate()
 }
@@ -133,6 +133,14 @@ func (v *Vault) Validate() error {
 	if len(v.UnlockSecret) != secretLen {
 		return errors.New("vault has no valid unlock secret")
 	}
+	if len(v.PrevUnlockSecrets) > keepSecrets {
+		return errors.New("vault keeps too many previous unlock secrets")
+	}
+	for _, p := range v.PrevUnlockSecrets {
+		if len(p) != secretLen {
+			return errors.New("vault has an invalid previous unlock secret")
+		}
+	}
 	if len(v.Recipients) == 0 {
 		return errors.New("vault has no recipients")
 	}
@@ -145,11 +153,6 @@ func (v *Vault) Validate() error {
 			return fmt.Errorf("duplicate recipient %s", r.Subkey)
 		}
 		seen[r.Subkey] = true
-	}
-	for _, d := range []string{v.Settings.IdleLock, v.Settings.MaxUnlocked, v.Settings.ClipboardClear} {
-		if _, err := time.ParseDuration(d); err != nil {
-			return fmt.Errorf("invalid setting: %w", err)
-		}
 	}
 	ids := map[string]bool{}
 	for _, e := range v.Entries {
@@ -176,16 +179,42 @@ func checkOTP(s string) error {
 	return nil
 }
 
-// Parse decodes and validates vault JSON.
+// Parse decodes and validates vault JSON, upgrading format 1 (its synced
+// settings are dropped: they are fixed now).
 func Parse(b []byte) (*Vault, error) {
 	var v Vault
 	if err := json.Unmarshal(b, &v); err != nil {
 		return nil, fmt.Errorf("vault is not valid JSON: %w", err)
 	}
+	switch {
+	case v.Format > Format:
+		return nil, fmt.Errorf("%w (format %d; this bks reads up to %d)", ErrNewerFormat, v.Format, Format)
+	case v.Format == 1:
+		var v1 struct {
+			Prev []byte `json:"prev_unlock_secret"`
+		}
+		if err := json.Unmarshal(b, &v1); err != nil {
+			return nil, fmt.Errorf("vault is not valid JSON: %w", err)
+		}
+		if len(v1.Prev) > 0 {
+			v.PrevUnlockSecrets = [][]byte{v1.Prev}
+		}
+		v.Format = Format
+	}
 	if v.Entries == nil {
 		v.Entries = []Entry{}
 	}
 	return &v, v.Validate()
+}
+
+// Rotate replaces the unlock secret with u, keeping the old one first in
+// PrevUnlockSecrets (at most keepSecrets).
+func (v *Vault) Rotate(u []byte) {
+	prev := append([][]byte{v.UnlockSecret}, v.PrevUnlockSecrets...)
+	if len(prev) > keepSecrets {
+		prev = prev[:keepSecrets]
+	}
+	v.UnlockSecret, v.PrevUnlockSecrets = u, prev
 }
 
 // Marshal encodes the vault after validating it.

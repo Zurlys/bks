@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -48,12 +50,13 @@ func randomSecret(t *testing.T) string {
 
 func TestValidateRejects(t *testing.T) {
 	for name, mutate := range map[string]func(*Vault){
-		"format":        func(v *Vault) { v.Format = 2 },
+		"format":        func(v *Vault) { v.Format = 1 },
+		"bad prev":      func(v *Vault) { v.PrevUnlockSecrets = [][]byte{{1, 2}} },
+		"too many prev": func(v *Vault) { v.PrevUnlockSecrets = make([][]byte, keepSecrets+1) },
 		"short secret":  func(v *Vault) { v.UnlockSecret = v.UnlockSecret[:16] },
 		"no recipients": func(v *Vault) { v.Recipients = nil },
 		"dup recipient": func(v *Vault) { v.Recipients = append(v.Recipients, v.Recipients[0]) },
 		"short subkey":  func(v *Vault) { v.Recipients[0].Subkey = "ABCD" },
-		"bad duration":  func(v *Vault) { v.Settings.IdleLock = "soon" },
 		"dup entry id": func(v *Vault) {
 			v.Entries = []Entry{{ID: "X", Title: "a"}, {ID: "X", Title: "b"}}
 		},
@@ -159,5 +162,64 @@ func TestDeleteLeavesTombstone(t *testing.T) {
 	}
 	if err := v.Delete(a.ID, now); err == nil {
 		t.Fatal("deleting twice succeeded")
+	}
+}
+
+// A format-1 vault (alpha releases) is read as format 2: its one previous
+// secret becomes the list, its settings are dropped, nothing else changes.
+func TestParseUpgradesFormat1(t *testing.T) {
+	v, _ := New(recips(), now)
+	if _, err := v.Add(Entry{Title: "kept"}, now); err != nil {
+		t.Fatal(err)
+	}
+	prev, _ := NewSecret()
+	b := mustMarshal(t, v)
+	var raw map[string]any
+	if err := json.Unmarshal(b, &raw); err != nil {
+		t.Fatal(err)
+	}
+	raw["format"] = 1
+	raw["prev_unlock_secret"] = prev
+	raw["settings"] = map[string]string{"idle_lock": "5m", "max_unlocked": "8h", "clipboard_clear": "30s"}
+	raw["settings_updated"] = now
+	old, _ := json.Marshal(raw)
+
+	got, err := Parse(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Format != Format || len(got.PrevUnlockSecrets) != 1 || !bytes.Equal(got.PrevUnlockSecrets[0], prev) ||
+		len(got.Entries) != 1 || got.Entries[0].Title != "kept" || !bytes.Equal(got.UnlockSecret, v.UnlockSecret) {
+		t.Fatalf("upgraded: %+v", got)
+	}
+	out := string(mustMarshal(t, got))
+	for _, gone := range []string{`"settings"`, `"settings_updated"`, `"prev_unlock_secret"`} {
+		if strings.Contains(out, gone) {
+			t.Errorf("format 2 still writes %s", gone)
+		}
+	}
+}
+
+func TestParseRefusesNewerFormat(t *testing.T) {
+	v, _ := New(recips(), now)
+	b := strings.Replace(string(mustMarshal(t, v)), `"format": 2`, `"format": 3`, 1)
+	if _, err := Parse([]byte(b)); !errors.Is(err, ErrNewerFormat) || !strings.Contains(err.Error(), "upgrade bks") {
+		t.Fatalf("newer format: %v", err)
+	}
+}
+
+func TestRotateKeepsAFewSecrets(t *testing.T) {
+	v, _ := New(recips(), now)
+	var all [][]byte
+	for i := 0; i < keepSecrets+2; i++ {
+		all = append([][]byte{v.UnlockSecret}, all...)
+		u, _ := NewSecret()
+		v.Rotate(u)
+	}
+	if len(v.PrevUnlockSecrets) != keepSecrets || !bytes.Equal(v.PrevUnlockSecrets[0], all[0]) || !bytes.Equal(v.PrevUnlockSecrets[keepSecrets-1], all[keepSecrets-1]) {
+		t.Fatalf("kept %d secrets", len(v.PrevUnlockSecrets))
+	}
+	if err := v.Validate(); err != nil {
+		t.Fatal(err)
 	}
 }

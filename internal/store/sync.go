@@ -58,12 +58,12 @@ func globEscape(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`).Replace(s)
 }
 
-// openCopy decrypts another copy of this vault with its unlock secret, or
-// the previous one after a rotation, and checks it carries that secret.
-// union says whether the copy's recipients may be merged in: not for a copy
-// from before a rotation.
+// openCopy decrypts another copy of this vault with its unlock secret, or a
+// previous one after rotations, and checks it carries that secret. union
+// says whether the copy's recipients may be merged in: not for a copy from
+// before a rotation.
 func (s *Store) openCopy(ctx context.Context, data []byte, v *vault.Vault) (*vault.Vault, bool, error) {
-	for i, u := range [][]byte{v.UnlockSecret, v.PrevUnlockSecret} {
+	for i, u := range append([][]byte{v.UnlockSecret}, v.PrevUnlockSecrets...) {
 		if len(u) == 0 {
 			continue
 		}
@@ -117,8 +117,8 @@ func (s *Store) mergeCopies(ctx context.Context, sess *Session, ct []byte) bool 
 	return changed || len(sess.conflicts) > 0
 }
 
-// Rotate gives the vault a new unlock secret, keeping the old one as
-// prev_unlock_secret so other Macs can accept the change (after asking).
+// Rotate gives the vault a new unlock secret, keeping the old one among the
+// previous secrets so other Macs can accept the change (after asking).
 // It reports whether Touch ID was enrolled on this Mac: it must be
 // re-enrolled for the new secret.
 func (s *Store) Rotate(ctx context.Context, sess *Session) (bool, error) {
@@ -130,10 +130,10 @@ func (s *Store) Rotate(ctx context.Context, sess *Session) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	oldU, oldPrev := v.UnlockSecret, v.PrevUnlockSecret
-	v.PrevUnlockSecret, v.UnlockSecret = oldU, u
+	oldU, oldPrev := v.UnlockSecret, v.PrevUnlockSecrets
+	v.Rotate(u)
 	if err := s.Save(ctx, sess); err != nil {
-		v.UnlockSecret, v.PrevUnlockSecret = oldU, oldPrev
+		v.UnlockSecret, v.PrevUnlockSecrets = oldU, oldPrev
 		return false, err
 	}
 	d, err := s.loadDevice()

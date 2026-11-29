@@ -109,18 +109,15 @@ func TestMergeRollbackKeepsNewer(t *testing.T) {
 	}
 }
 
-func TestMergeSettingsAndRecipients(t *testing.T) {
+func TestMergeRecipients(t *testing.T) {
 	a, b := twoCopies(t)
-	b.Settings.IdleLock, b.SettingsUpdated = "2m", now.Add(time.Hour)
 	b.Recipients = append(b.Recipients, Recipient{Label: "backup", Subkey: strings.Repeat("B", 40), PubKey: "k"})
 	m, changed := Merge(a, b, true)
-	if !changed || m.Settings.IdleLock != "2m" || len(m.Recipients) != 2 || m.Recipients[0].Subkey != a.Recipients[0].Subkey {
-		t.Fatalf("settings %+v, recipients %d", m.Settings, len(m.Recipients))
+	if !changed || len(m.Recipients) != 2 || m.Recipients[0].Subkey != a.Recipients[0].Subkey {
+		t.Fatalf("recipients %d", len(m.Recipients))
 	}
-	// older settings on the other side lose
-	a.Settings.IdleLock, a.SettingsUpdated = "9m", now.Add(2*time.Hour)
-	if m, _ := Merge(a, b, true); m.Settings.IdleLock != "9m" {
-		t.Fatal("older settings won")
+	if m, _ := Merge(a, b, false); len(m.Recipients) != 1 {
+		t.Fatal("recipients merged from a copy before a rotation")
 	}
 }
 

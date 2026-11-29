@@ -251,7 +251,11 @@ func (s *Store) checkPin(v *vault.Vault) error {
 	}
 	// The secret was rotated on another Mac: accept it only if the vault
 	// proves it knew our pinned secret, and only after asking.
-	if len(v.PrevUnlockSecret) > 0 && subtle.ConstantTimeCompare([]byte(d.Pin), []byte(vault.PinFor(v.PrevUnlockSecret))) == 1 {
+	known := false
+	for _, p := range v.PrevUnlockSecrets {
+		known = known || subtle.ConstantTimeCompare([]byte(d.Pin), []byte(vault.PinFor(p))) == 1
+	}
+	if known {
 		labels := make([]string, len(v.Recipients))
 		for i, r := range v.Recipients {
 			labels[i] = r.Label
@@ -266,7 +270,8 @@ func (s *Store) checkPin(v *vault.Vault) error {
 		d.Pin, d.TouchID = v.Pin(), nil
 		return s.saveDevice(d)
 	}
-	return ErrForged
+	return fmt.Errorf("%w.\nIf you know this file is yours (its unlock secret was changed on another Mac more often than this Mac can follow), "+
+		"remove %s, unlock with your GPG key and confirm, then enrol Touch ID again", ErrForged, s.devicePath())
 }
 
 // forgetPassphrases clears gpg-agent's cached passphrase for every message
