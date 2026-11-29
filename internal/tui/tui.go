@@ -62,6 +62,9 @@ type Options struct {
 	Concealed bool
 	// Save persists the vault after an edit; nil makes the UI read-only.
 	Save func() error
+	// Notices returns (and forgets) warnings raised since the last call,
+	// e.g. by a save; shown until the next key. nil: none.
+	Notices func() []string
 	// Generate makes a new password for the form's ^g.
 	Generate func() (string, error)
 }
@@ -124,6 +127,7 @@ type Model struct {
 	revealUntil time.Time
 	status      string
 	statusUntil time.Time
+	sticky      bool // the status stays until the next key (errors)
 	copied      string
 	clearAt     time.Time
 
@@ -237,6 +241,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyMsg:
 		m.lastInput = m.opt.Now()
+		if m.sticky { // a key dismisses an error or notice
+			m.status, m.sticky = "", false
+		}
 		switch msg.String() {
 		case "ctrl+c":
 			return m.quit()
@@ -433,12 +440,12 @@ func (m Model) saveForm() (tea.Model, tea.Cmd) {
 	}
 	if err != nil {
 		v.Entries = snapshot
-		m.say("not saved: " + firstLine(err.Error()))
+		m.alert("not saved: " + firstLine(err.Error()))
 		return m, nil
 	}
 	m.focus = m.returnTo
 	m.refilterKeep(saved.ID)
-	m.say("saved " + saved.Title)
+	m.saved("saved " + saved.Title)
 	return m, nil
 }
 
@@ -459,12 +466,12 @@ func (m Model) updateConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if err != nil {
 		v.Entries, v.Tombstones = snapshot, tombstones
-		m.say("not deleted: " + firstLine(err.Error()))
+		m.alert("not deleted: " + firstLine(err.Error()))
 		return m, nil
 	}
 	m.focus = focusList
 	m.refilterKeep("")
-	m.say("deleted " + title)
+	m.saved("deleted " + title)
 	return m, nil
 }
 
@@ -523,7 +530,22 @@ func (m Model) current() *vault.Entry {
 }
 
 func (m *Model) say(s string) {
-	m.status, m.statusUntil = s, m.opt.Now().Add(statusFor)
+	m.status, m.statusUntil, m.sticky = s, m.opt.Now().Add(statusFor), false
+}
+
+// alert shows s until the next key: errors must not vanish unread.
+func (m *Model) alert(s string) { m.status, m.sticky = s, true }
+
+// saved reports a successful save, with any notices it raised (e.g. a key
+// that expires soon) kept on screen.
+func (m *Model) saved(s string) {
+	if m.opt.Notices != nil {
+		if n := m.opt.Notices(); len(n) > 0 {
+			m.alert(s + " · " + strings.Join(n, " · "))
+			return
+		}
+	}
+	m.say(s)
 }
 
 func (m *Model) copy(label, value string) {
@@ -657,7 +679,7 @@ func (m Model) View() string {
 
 	status := ""
 	switch {
-	case m.status != "" && now.Before(m.statusUntil):
+	case m.status != "" && (m.sticky || now.Before(m.statusUntil)):
 		status = warn.Render(trunc(m.status, w-2))
 	case m.copied != "" && now.Before(m.clearAt):
 		where := " (this Mac only)"

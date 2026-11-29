@@ -137,6 +137,11 @@ func (s *Store) resolveRecipient(ctx context.Context, key string) (vault.Recipie
 	if err != nil {
 		return vault.Recipient{}, err
 	}
+	if aead, err := s.User.AdvertisesAEAD(ctx, k.Primary); err == nil && aead {
+		s.warn("key %s advertises AEAD, so GnuPG 2.3 and later write the vault in OCB mode, which GnuPG 2.2 (GPG Suite) "+
+			"cannot read. To keep the vault readable by every GnuPG, run once: gpg --edit-key %s, then type: setpref %s, y, save. "+
+			"bks takes the changed key at the next unlock.", k.KeyID, k.Primary, gpg.PreferencesWithoutAEAD)
+	}
 	return vault.Recipient{Label: k.UID, Subkey: k.Fingerprint, PubKey: string(pub)}, nil
 }
 
@@ -215,11 +220,15 @@ func (s *Store) open(ctx context.Context, ct, pt []byte, passUsed string, readOn
 	if err := s.prepareKeyring(ctx, v); err != nil {
 		return nil, err
 	}
+	refreshed := !readOnly && s.refreshRecipients(ctx, v)
+	if _, err := s.checkRecipients(ctx, v, true); err != nil {
+		s.warn("%v", err) // an expired key: saving will fail until it is extended
+	}
 	sess := &Session{Vault: v, hash: sha256.Sum256(ct), ReadOnly: readOnly}
 	if readOnly {
 		return sess, nil
 	}
-	if s.mergeCopies(ctx, sess, ct) {
+	if s.mergeCopies(ctx, sess, ct) || refreshed {
 		if err := s.Save(ctx, sess); err != nil {
 			s.warn("merged changes from other copies but could not save them yet: %v", err)
 		}
@@ -308,15 +317,14 @@ func (s *Store) ensureKeyringDir() error {
 	return os.Chmod(s.BKS.Home, 0o700)
 }
 
-// prepareKeyring imports the recipients' public keys into bks's keyring.
+// prepareKeyring imports the recipients' public keys into bks's keyring,
+// every time: a key extended on another Mac arrives through the vault, and
+// gpg merges its newer self-signatures.
 func (s *Store) prepareKeyring(ctx context.Context, v *vault.Vault) error {
 	if err := s.ensureKeyringDir(); err != nil {
 		return err
 	}
 	for _, r := range v.Recipients {
-		if _, err := s.BKS.Key(ctx, r.Subkey); err == nil {
-			continue
-		}
 		if err := s.BKS.Import(ctx, []byte(r.PubKey)); err != nil {
 			return fmt.Errorf("recipient %q: %w", r.Label, err)
 		}
@@ -325,6 +333,53 @@ func (s *Store) prepareKeyring(ctx context.Context, v *vault.Vault) error {
 		}
 	}
 	return nil
+}
+
+// refreshRecipients takes a recipient's public key from the user's keyring
+// into the vault and bks's keyring when it is better there: its expiry was
+// extended (gpg --quick-set-expire), or AEAD was removed (setpref). It
+// reports whether the vault changed.
+func (s *Store) refreshRecipients(ctx context.Context, v *vault.Vault) bool {
+	changed := false
+	for i, r := range v.Recipients {
+		mine, err := s.User.Key(ctx, r.Subkey)
+		if err != nil || mine.Validity == "r" {
+			continue // not in the user's keyring, or revoked there
+		}
+		have, err := s.BKS.Key(ctx, r.Subkey)
+		if err != nil || !s.lastsLonger(ctx, mine, have) {
+			continue
+		}
+		pub, err := s.User.ExportPublic(ctx, mine.Primary)
+		if err == nil {
+			err = s.BKS.Import(ctx, pub)
+		}
+		if err != nil {
+			s.warn("recipient %q: could not take its updated key from your keyring: %v", r.Label, err)
+			continue
+		}
+		v.Recipients[i].PubKey = string(pub)
+		changed = true
+		s.warn("recipient %q: took its updated key from your keyring", r.Label)
+	}
+	return changed
+}
+
+// lastsLonger reports whether key a (subkey and primary) is valid longer
+// than b, the same key in bks's keyring, or no longer advertises AEAD there.
+func (s *Store) lastsLonger(ctx context.Context, a, b gpg.Key) bool {
+	later := func(x, y time.Time) bool { return (x.IsZero() && !y.IsZero()) || (!y.IsZero() && x.After(y)) }
+	if later(a.Expires, b.Expires) || (b.Validity == "e" && a.Validity != "e") {
+		return true
+	}
+	if bAEAD, err := s.BKS.AdvertisesAEAD(ctx, b.Primary); err == nil && bAEAD {
+		if aAEAD, err := s.User.AdvertisesAEAD(ctx, a.Primary); err == nil && !aAEAD {
+			return true
+		}
+	}
+	ap, err1 := s.User.Key(ctx, a.Primary)
+	bp, err2 := s.BKS.Key(ctx, b.Primary)
+	return err1 == nil && err2 == nil && later(ap.Expires, bp.Expires)
 }
 
 // Save encrypts the vault to all recipients and to U, verifies the new file
@@ -367,7 +422,7 @@ func (s *Store) Save(ctx context.Context, sess *Session) error {
 		return err
 	}
 
-	subkeys, err := s.checkRecipients(ctx, v)
+	subkeys, err := s.checkRecipients(ctx, v, false)
 	if err != nil {
 		return err
 	}
@@ -451,8 +506,8 @@ func (s *Store) verify(ctx context.Context, path string, pt []byte, pass string,
 }
 
 // checkRecipients returns the pinned subkeys, refusing expired or revoked
-// ones and warning about coming expiries.
-func (s *Store) checkRecipients(ctx context.Context, v *vault.Vault) ([]string, error) {
+// ones; with warn it also reports expiries within expiryWarning.
+func (s *Store) checkRecipients(ctx context.Context, v *vault.Vault, warn bool) ([]string, error) {
 	if err := s.prepareKeyring(ctx, v); err != nil {
 		return nil, err
 	}
@@ -469,14 +524,23 @@ func (s *Store) checkRecipients(ctx context.Context, v *vault.Vault) ([]string, 
 		case !strings.Contains(k.Usage, "e"):
 			return nil, fmt.Errorf("recipient %q: subkey %s cannot encrypt", r.Label, k.KeyID)
 		case k.Expired(now):
-			return nil, fmt.Errorf("recipient %q: subkey %s expired on %s; extend it with gpg --quick-set-expire",
-				r.Label, k.KeyID, k.Expires.Format("2006-01-02"))
-		case !k.Expires.IsZero() && k.Expires.Sub(now) < expiryWarning:
-			s.warn("recipient %q: subkey %s expires on %s", r.Label, k.KeyID, k.Expires.Format("2006-01-02"))
+			return nil, fmt.Errorf("recipient %q: key %s has expired, so bks cannot save. Extend it in GnuPG, then unlock bks again:\n"+
+				"  gpg --quick-set-expire %s 2y\n  gpg --quick-set-expire %s 2y %s%s",
+				r.Label, k.KeyID, k.Primary, k.Primary, k.Fingerprint, removeHint(v, k))
+		case warn && !k.Expires.IsZero() && k.Expires.Sub(now) < expiryWarning:
+			s.warn("recipient %q: key %s expires on %s; extend it in GnuPG (gpg --quick-set-expire %s 2y %s), then unlock bks again",
+				r.Label, k.KeyID, k.Expires.Format("2006-01-02"), k.Primary, k.Fingerprint)
 		}
 		subkeys = append(subkeys, r.Subkey)
 	}
 	return subkeys, nil
+}
+
+func removeHint(v *vault.Vault, k gpg.Key) string {
+	if len(v.Recipients) < 2 {
+		return ""
+	}
+	return "\nor stop using it: bks recipients remove " + k.KeyID
 }
 
 // AddRecipient adds a key from the user's keyring as another way to open

@@ -78,6 +78,18 @@ func NewKey(t testing.TB, home, email, passphrase string) Key {
 	return k
 }
 
+// SetPrefs runs "setpref prefs" on key fpr (passphrase-less test keys), the
+// way a person would in gpg --edit-key.
+func SetPrefs(t testing.TB, home, fpr, prefs string) {
+	t.Helper()
+	cmd := exec.Command("gpg", "--homedir", home, "--batch", "--pinentry-mode", "loopback", "--passphrase", "",
+		"--command-fd", "0", "--edit-key", fpr)
+	cmd.Stdin = strings.NewReader("setpref " + prefs + "\ny\nsave\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("setpref: %v\n%s", err, out)
+	}
+}
+
 // CopyPublic copies the public key fpr from one home to another.
 func CopyPublic(t testing.TB, from, to, fpr string) {
 	t.Helper()

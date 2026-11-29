@@ -626,3 +626,37 @@ func TestVersionBottomRight(t *testing.T) {
 		}
 	}
 }
+
+// A save error stays on screen until a key is pressed, not four seconds.
+func TestSaveErrorStaysUntilAKey(t *testing.T) {
+	h := newHarness(t)
+	h.saveErr = errors.New("recipient \"me\": key ABCD has expired, so bks cannot save")
+	h.typ("grafana")
+	h.send(tea.KeyMsg{Type: tea.KeyCtrlE})
+	h.send(tea.KeyMsg{Type: tea.KeyCtrlS})
+	h.clock.advance(10 * time.Second) // well past statusFor, short of the sleep check
+	h.send(tickMsg{})
+	if !strings.Contains(h.m.View(), "has expired") {
+		t.Fatal("the error vanished before a key was pressed")
+	}
+	h.send(tea.KeyMsg{Type: tea.KeyEsc})
+	if strings.Contains(h.m.View(), "has expired") {
+		t.Fatal("the error stayed after a key")
+	}
+}
+
+// Warnings raised by a save (e.g. a key that expires soon) are shown.
+func TestNoticesAfterSave(t *testing.T) {
+	var pending []string
+	h := newHarness(t, func(o *Options) {
+		save := o.Save
+		o.Save = func() error { pending = append(pending, "key ABCD expires on 2026-12-20"); return save() }
+		o.Notices = func() []string { n := pending; pending = nil; return n }
+	})
+	h.typ("grafana")
+	h.send(tea.KeyMsg{Type: tea.KeyCtrlE})
+	h.send(tea.KeyMsg{Type: tea.KeyCtrlS})
+	if v := h.m.View(); !strings.Contains(v, "saved Grafana prod") || !strings.Contains(v, "expires on 2026-12-20") {
+		t.Fatalf("notice not shown:\n%s", v)
+	}
+}

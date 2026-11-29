@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -396,5 +397,90 @@ func TestCopyToThenOpenThere(t *testing.T) {
 	left, _ := filepath.Glob(filepath.Join(filepath.Dir(dest), ".*.tmp"))
 	if len(left) != 0 {
 		t.Fatalf("temp files left: %v", left)
+	}
+}
+
+// newExpiringKey makes a passphrase-less key in home whose primary key and
+// encryption subkey expire after expire (e.g. "2d").
+func newExpiringKey(t *testing.T, home, email, expire string) (primary, subkey string) {
+	t.Helper()
+	gpgtest.UsePinentry(t, home, "")
+	if out, err := execGPG(home, "--pinentry-mode", "loopback", "--passphrase", "",
+		"--quick-gen-key", "test <"+email+">", "future-default", "default", expire); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	out, err := execGPG(home, "--with-colons", "--fixed-list-mode", "--list-keys", email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if f := strings.Split(line, ":"); f[0] == "fpr" {
+			if primary == "" {
+				primary = f[9]
+			} else if subkey == "" {
+				subkey = f[9]
+			}
+		}
+	}
+	return primary, subkey
+}
+
+// A key that really expired (gpg itself refuses it) blocks saving, with the
+// exact commands. Once extended in the user's keyring, the next unlock takes
+// the extended key and saving works again: no dead end.
+func TestExpiredKeyExtendedThenSaves(t *testing.T) {
+	gpgtest.Isolate(t)
+	userHome, dir := gpgtest.Home(t), gpgtest.Home(t)
+	primary, subkey := newExpiringKey(t, userHome, "exp@test.invalid", "2d")
+	s := newStore(t, dir, "st", userHome)
+	sess, err := s.Init(ctx, []string{primary})
+	if err != nil {
+		t.Fatal(err)
+	}
+	add(t, s, sess, "before")
+
+	// Three days later, for bks and for bks's gpg alike.
+	future := time.Now().Add(72 * time.Hour)
+	wrapper := filepath.Join(dir, "gpg-later")
+	script := fmt.Sprintf("#!/bin/sh\nexec gpg --faked-system-time %d \"$@\"\n", future.Unix())
+	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s.BKS.Bin, s.Now = wrapper, func() time.Time { return future }
+	var warned []string
+	s.Warn = func(m string) { warned = append(warned, m) }
+
+	sess, err = s.UnlockGPG(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := strings.Join(warned, "\n"); !strings.Contains(w, "has expired") || !strings.Contains(w, "--quick-set-expire "+primary) {
+		t.Fatalf("no expiry warning at unlock: %q", w)
+	}
+	if _, err := sess.Vault.Add(vault.Entry{Title: "blocked"}, future); err != nil {
+		t.Fatal(err)
+	}
+	err = s.Save(ctx, sess)
+	if err == nil || !strings.Contains(err.Error(), "gpg --quick-set-expire "+primary+" 2y "+subkey) {
+		t.Fatalf("save with an expired key: %v", err)
+	}
+
+	// The person extends the key in GnuPG, as the message says.
+	for _, args := range [][]string{{primary, "1y"}, {primary, "1y", subkey}} {
+		if out, err := execGPG(userHome, append([]string{"--pinentry-mode", "loopback", "--passphrase", "", "--quick-set-expire"}, args...)...); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+	}
+	warned = nil
+	sess, err = s.UnlockGPG(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := strings.Join(warned, "\n"); !strings.Contains(w, "took its updated key") || strings.Contains(w, "has expired") {
+		t.Fatalf("after extending: %q", w)
+	}
+	add(t, s, sess, "after") // saves through gpg's own (later) clock
+	if got := mustUnlock(t, s); len(got.Vault.Entries) != 2 {
+		t.Fatalf("entries: %d", len(got.Vault.Entries))
 	}
 }

@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
@@ -260,50 +259,86 @@ func listPackets(t *testing.T, home string, data []byte) string {
 	return string(out)
 }
 
-// The vault must stay readable by every GnuPG a Mac may have, 2.2 included.
-// GnuPG 2.3+ writes OCB ("AEAD encrypted packet", a v5 passphrase packet)
-// when the recipient key advertises AEAD, and 2.2 cannot read that.
-func TestVaultIsNotOCB(t *testing.T) {
-	user, bks, a, b := setup(t)
-	pub, err := user.ExportPublic(ctx, a.Primary)
+// isOCB reports whether a message uses OCB (AEAD), which GnuPG 2.2 cannot
+// read; otherwise it must be the classic encrypted data packet.
+func isOCB(t *testing.T, home string, msg []byte) bool {
+	t.Helper()
+	p := listPackets(t, home, msg)
+	ocb := strings.Contains(p, "ocb encrypted packet") || strings.Contains(p, "aead encrypted packet") ||
+		strings.Contains(p, "symkey enc packet: version 5")
+	if !ocb && !strings.Contains(p, "encrypted data packet") {
+		t.Fatalf("neither OCB nor a classic encrypted data packet:\n%s", p)
+	}
+	return ocb
+}
+
+// Keys bks creates do not advertise AEAD, so every GnuPG (2.2 included) can
+// read a vault encrypted to them, whichever GnuPG wrote it.
+func TestNewKeysAvoidOCB(t *testing.T) {
+	gpgtest.Isolate(t)
+	home, bksHome := gpgtest.Home(t), gpgtest.Home(t)
+	gpgtest.UsePinentry(t, home, "wizard-pass-123")
+	g := gpg.GPG{Home: home}
+	k, err := g.GenerateKey(ctx, "No AEAD <noaead@test.invalid>", "never")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("gpg: %s", firstLine(exec.Command("gpg", "--version")))
-	t.Logf("recipient key features: %s", grepLine(listPackets(t, bks.Home, pub), "features"))
-
-	ct, err := bks.Encrypt(ctx, []byte(`{"x":1}`), []string{a.Subkey, b.Subkey}, strings.Repeat("ab", 32))
+	if aead, err := g.AdvertisesAEAD(ctx, k.Fingerprint); err != nil || aead {
+		t.Fatalf("a key bks created advertises AEAD (%v)", err)
+	}
+	gpgtest.CopyPublic(t, home, bksHome, k.Fingerprint)
+	enc, err := (gpg.GPG{Home: home}).EncryptionKey(ctx, k.Fingerprint, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	packets := listPackets(t, bks.Home, ct)
-	t.Logf("packets:\n%s", packets)
-	if strings.Contains(packets, "ocb encrypted packet") || strings.Contains(packets, "aead encrypted packet") ||
-		strings.Contains(packets, "symkey enc packet: version 5") {
-		t.Fatalf("the vault is written with OCB (AEAD): GnuPG 2.2 cannot read it\n%s", probeOCB(t, bks.Home, a.Subkey))
+	bks := gpg.GPG{Home: bksHome}
+	ct, err := bks.Encrypt(ctx, []byte(`{"x":1}`), []string{enc.Fingerprint}, strings.Repeat("ab", 32))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(packets, "encrypted data packet") {
-		t.Fatal("expected a SEIPD v1 packet (encrypted data packet)")
-	}
-	// the AES-256 / SHA-512 choices still apply
-	if !strings.Contains(packets, "symkey enc packet: version 4, cipher 9") || !strings.Contains(packets, "hash 10") {
-		t.Fatalf("passphrase packet not AES-256 with SHA-512:\n%s", packets)
+	if isOCB(t, bksHome, ct) {
+		t.Fatal("a vault for a key bks created is written with OCB")
 	}
 }
 
-// probeOCB reports what other gpg options produce, to choose a fix.
-func probeOCB(t *testing.T, home, subkey string) string {
-	var b strings.Builder
-	for _, flags := range [][]string{{"--compliance=openpgp"}, {"--compliance=rfc4880"}, {"--rfc2440"}} {
-		args := append([]string{"--homedir", home, "--batch", "--yes", "--trust-model", "always", "--no-encrypt-to",
-			"--pinentry-mode", "loopback", "--passphrase", "x"}, flags...)
-		args = append(args, "--cipher-algo", "AES256", "--recipient", subkey+"!", "--output", "-", "--encrypt", "--symmetric")
-		cmd := exec.Command("gpg", args...)
-		cmd.Stdin = strings.NewReader("x")
-		out, err := cmd.Output()
-		fmt.Fprintf(&b, "%v: err=%v %s\n", flags, err, grepLine(listPackets(t, home, out), "encrypted"))
+// A key that advertises AEAD (made by GnuPG 2.3+) gets OCB vaults; setpref
+// without AEAD, as bks's warning says, brings back the classic format.
+func TestAEADKeyAndSetpref(t *testing.T) {
+	user, bks, a, _ := setup(t)
+	aead, err := user.AdvertisesAEAD(ctx, a.Primary)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return b.String()
+	pass := strings.Repeat("ab", 32)
+	ct, err := bks.Encrypt(ctx, []byte(`{"x":1}`), []string{a.Subkey}, pass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := isOCB(t, bks.Home, ct); got != aead {
+		t.Fatalf("AdvertisesAEAD = %v but the message is OCB = %v", aead, got)
+	}
+	if !aead {
+		t.Skip("this GnuPG does not give new keys AEAD; nothing more to check")
+	}
+	gpgtest.SetPrefs(t, user.Home, a.Primary, gpg.PreferencesWithoutAEAD)
+	if aead, _ := user.AdvertisesAEAD(ctx, a.Primary); aead {
+		t.Fatal("setpref without OCB still advertises AEAD")
+	}
+	pub, err := user.ExportPublic(ctx, a.Primary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bks.Import(ctx, pub); err != nil {
+		t.Fatal(err)
+	}
+	ct, err = bks.Encrypt(ctx, []byte(`{"x":1}`), []string{a.Subkey}, pass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if isOCB(t, bks.Home, ct) {
+		t.Fatal("still OCB after setpref and import")
+	}
 }
 
 func firstLine(cmd *exec.Cmd) string {

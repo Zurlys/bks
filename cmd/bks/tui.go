@@ -133,6 +133,7 @@ func cmdTUI(ctx context.Context, sel string) error {
 		}
 	}
 
+	warnings = nil // from now on the UI shows them, after the save that raised them
 	save := func() error { return s.Save(ctx, sess) }
 	if sess.ReadOnly {
 		save = nil // this Mac's last good copy: viewing and copying only
@@ -141,6 +142,7 @@ func cmdTUI(ctx context.Context, sel string) error {
 		Vault: sess.Vault, Name: v.Name, Clipboard: cb,
 		CanSwitch: len(cfg.Vaults) > 1 || (v.Name == "" && len(cfg.Vaults) > 0), Concealed: cb.Concealed(), Events: events,
 		Version:    buildVersion(),
+		Notices:    func() []string { n := warnings; warnings = nil; return n },
 		UnlockedAt: time.Now().Round(0),
 		Save:       save,
 		Generate:   func() (string, error) { return gen.Password(24, true) },

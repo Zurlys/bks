@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -113,10 +114,9 @@ func checkPassphrase(p string) error {
 // without --s2k-cipher-algo AES256 yields a message whose passphrase door
 // fails with "Bad session key".
 //
-// --rfc4880 keeps the message readable by every GnuPG: from 2.3 on, gpg
-// writes OCB (AEAD) packets when the recipient keys advertise AEAD, which
-// GnuPG 2.2 cannot decrypt. It must come before the AES256 flags, which
-// override the older defaults it sets.
+// GnuPG 2.3+ writes OCB (AEAD) packets, which GnuPG 2.2 cannot read, when
+// every recipient key advertises AEAD; no option overrides that (see
+// AdvertisesAEAD).
 func (g GPG) Encrypt(ctx context.Context, plaintext []byte, subkeys []string, passphrase string) ([]byte, error) {
 	if err := checkPassphrase(passphrase); err != nil {
 		return nil, err
@@ -127,7 +127,6 @@ func (g GPG) Encrypt(ctx context.Context, plaintext []byte, subkeys []string, pa
 	args := []string{
 		"--trust-model", "always", "--no-encrypt-to", "--no-symkey-cache",
 		"--pinentry-mode", "loopback", "--passphrase-fd", "3",
-		"--rfc4880",
 		"--cipher-algo", "AES256", "--s2k-cipher-algo", "AES256", "--s2k-digest-algo", "SHA512",
 	}
 	for _, s := range subkeys {
@@ -181,6 +180,33 @@ func (g GPG) Packets(ctx context.Context, msg []byte) (keyIDs []string, passphra
 		return nil, 0, &Error{Op: "list-packets", Stderr: stderr, Err: runErr}
 	}
 	return keyIDs, passphrasePackets, nil
+}
+
+// PreferencesWithoutAEAD is a key preference list without OCB: a key that
+// advertises AEAD makes GnuPG 2.3+ write vaults that GnuPG 2.2 (GPG Suite)
+// cannot read. Keys bks creates use it; for other keys it is the setpref
+// line that removes AEAD.
+const PreferencesWithoutAEAD = "AES256 AES192 AES SHA512 SHA384 SHA256 SHA224 ZLIB BZIP2 ZIP Uncompressed"
+
+var featuresRe = regexp.MustCompile(`\(features: ([0-9A-Fa-f]{2})`)
+
+// AdvertisesAEAD reports whether the key fpr advertises AEAD (features bit
+// 0x02) in its current self-signatures.
+func (g GPG) AdvertisesAEAD(ctx context.Context, fpr string) (bool, error) {
+	pub, err := g.ExportPublic(ctx, fpr)
+	if err != nil {
+		return false, err
+	}
+	out, stderr, err := g.run(ctx, pub, nil, "--list-packets")
+	if err != nil {
+		return false, &Error{Op: "list-packets", Stderr: stderr, Err: err}
+	}
+	for _, m := range featuresRe.FindAllStringSubmatch(string(out), -1) {
+		if b, err := strconv.ParseUint(m[1], 16, 8); err == nil && b&0x02 != 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // ExportPublic returns a minimal armored export of the key that contains fpr.
@@ -244,7 +270,8 @@ func (g GPG) GenerateKey(ctx context.Context, uid, expire string) (Key, error) {
 	for _, k := range before {
 		known[k.Fingerprint] = true
 	}
-	if _, err := g.exec(ctx, "generate key", nil, nil, "--quick-gen-key", uid, "future-default", "default", expire); err != nil {
+	if _, err := g.exec(ctx, "generate key", nil, nil, "--default-preference-list", PreferencesWithoutAEAD,
+		"--quick-gen-key", uid, "future-default", "default", expire); err != nil {
 		return Key{}, err
 	}
 	after, err := g.SecretKeys(ctx)
