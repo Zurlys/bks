@@ -38,12 +38,16 @@ for d in "${p}_arm64" "${p}_universal"; do
     [ -n "$team" ] || continue
     codesign --verify --strict -R="$devid" "$f" || fail "$f: not signed with team $team's Developer ID"
     codesign -dv "$f" 2>&1 | grep -q '^Timestamp=' || fail "$f: no secure timestamp"
+    # Per architecture: on a universal binary, the whole-file check fails
+    # even when every slice is notarized (macOS runs, and checks, one).
     # Apple's ticket can take a little while to show up after notarization.
-    n=0
-    until codesign --verify --strict --check-notarization -R=notarized "$f" 2>/dev/null; do
-      n=$((n + 1))
-      [ "$n" -lt 6 ] || fail "$f: Apple does not know it as notarized"
-      sleep 20
+    for a in $(lipo -archs "$f"); do
+      n=0
+      until codesign --verify --strict --check-notarization -R=notarized --arch "$a" "$f" 2>/dev/null; do
+        n=$((n + 1))
+        [ "$n" -lt 6 ] || fail "$f ($a): Apple does not know it as notarized"
+        sleep 20
+      done
     done
   done
 done
