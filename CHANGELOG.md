@@ -4,6 +4,10 @@ All notable changes to bks. The format follows [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-11-29
+
+bks itself is unchanged from 1.0.0: this release is about installing and upgrading it with Homebrew.
+
 ### Changed
 
 - The release workflow updates the Homebrew tap itself, so `brew upgrade --cask bks` gets a new version as soon as it is released.
@@ -128,7 +132,8 @@ First public pre-release. Feedback and bug reports are very welcome; security is
 - Command line: `get`, `otp`, `ls`, `add`, `gen` (characters or EFF diceware), `recipients add/remove`, `rotate`, `touchid`, `version`.
 - 1Password import from `.1pux` exports, with a dry run that shows no secrets.
 
-[Unreleased]: https://github.com/Zurlys/bks/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/Zurlys/bks/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/Zurlys/bks/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Zurlys/bks/compare/v0.1.0-beta.3...v1.0.0
 [0.1.0-beta.3]: https://github.com/Zurlys/bks/compare/v0.1.0-beta.2...v0.1.0-beta.3
 [0.1.0-beta.2]: https://github.com/Zurlys/bks/compare/v0.1.0-beta.1...v0.1.0-beta.2
