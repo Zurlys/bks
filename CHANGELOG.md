@@ -4,6 +4,18 @@ All notable changes to bks. The format follows [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+## [0.1.0-beta.3] - 2026-11-29
+
+The first signed and notarized release: a copy downloaded with a browser now opens like any other Mac app download.
+
+### Changed
+
+- Releases are signed with a Developer ID (team `B8A4V6JY85`) and notarized by Apple. A browser-downloaded copy runs without the `xattr` step, and `codesign -dv --verbose=2 bks` shows who signed it. Touch ID keeps working without re-enrolling.
+
+### Fixed
+
+- The release workflow checks notarization per architecture: on a universal binary the whole-file check fails even when every architecture is notarized.
+
 ## [0.1.0-beta.2] - 2026-11-29
 
 Everyday comfort on top of beta.1: a new Mac finds its vaults by itself, old passwords and old versions are a keypress or a copy away, and `bks get` keeps secrets out of the terminal. Same vault format as beta.1 (format 2): no migration.
@@ -96,7 +108,8 @@ First public pre-release. Feedback and bug reports are very welcome; security is
 - Command line: `get`, `otp`, `ls`, `add`, `gen` (characters or EFF diceware), `recipients add/remove`, `rotate`, `touchid`, `version`.
 - 1Password import from `.1pux` exports, with a dry run that shows no secrets.
 
-[Unreleased]: https://github.com/Zurlys/bks/compare/v0.1.0-beta.2...HEAD
+[Unreleased]: https://github.com/Zurlys/bks/compare/v0.1.0-beta.3...HEAD
+[0.1.0-beta.3]: https://github.com/Zurlys/bks/compare/v0.1.0-beta.2...v0.1.0-beta.3
 [0.1.0-beta.2]: https://github.com/Zurlys/bks/compare/v0.1.0-beta.1...v0.1.0-beta.2
 [0.1.0-beta.1]: https://github.com/Zurlys/bks/compare/v0.1.0-alpha.3...v0.1.0-beta.1
 [0.1.0-alpha.3]: https://github.com/Zurlys/bks/compare/v0.1.0-alpha.2...v0.1.0-alpha.3
