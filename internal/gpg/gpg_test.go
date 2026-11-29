@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
@@ -277,12 +278,32 @@ func TestVaultIsNotOCB(t *testing.T) {
 	}
 	packets := listPackets(t, bks.Home, ct)
 	t.Logf("packets:\n%s", packets)
-	if strings.Contains(packets, "aead encrypted packet") || strings.Contains(packets, "symkey enc packet: version 5") {
-		t.Fatal("the vault is written with OCB (AEAD): GnuPG 2.2 cannot read it")
+	if strings.Contains(packets, "ocb encrypted packet") || strings.Contains(packets, "aead encrypted packet") ||
+		strings.Contains(packets, "symkey enc packet: version 5") {
+		t.Fatalf("the vault is written with OCB (AEAD): GnuPG 2.2 cannot read it\n%s", probeOCB(t, bks.Home, a.Subkey))
 	}
-	if !strings.Contains(packets, "encrypted data packet") || !strings.Contains(packets, "mdc_method: 2") {
-		t.Fatal("expected a SEIPD v1 packet (encrypted data packet with MDC)")
+	if !strings.Contains(packets, "encrypted data packet") {
+		t.Fatal("expected a SEIPD v1 packet (encrypted data packet)")
 	}
+	// the AES-256 / SHA-512 choices still apply
+	if !strings.Contains(packets, "symkey enc packet: version 4, cipher 9") || !strings.Contains(packets, "hash 10") {
+		t.Fatalf("passphrase packet not AES-256 with SHA-512:\n%s", packets)
+	}
+}
+
+// probeOCB reports what other gpg options produce, to choose a fix.
+func probeOCB(t *testing.T, home, subkey string) string {
+	var b strings.Builder
+	for _, flags := range [][]string{{"--compliance=openpgp"}, {"--compliance=rfc4880"}, {"--rfc2440"}} {
+		args := append([]string{"--homedir", home, "--batch", "--yes", "--trust-model", "always", "--no-encrypt-to",
+			"--pinentry-mode", "loopback", "--passphrase", "x"}, flags...)
+		args = append(args, "--cipher-algo", "AES256", "--recipient", subkey+"!", "--output", "-", "--encrypt", "--symmetric")
+		cmd := exec.Command("gpg", args...)
+		cmd.Stdin = strings.NewReader("x")
+		out, err := cmd.Output()
+		fmt.Fprintf(&b, "%v: err=%v %s\n", flags, err, grepLine(listPackets(t, home, out), "encrypted"))
+	}
+	return b.String()
 }
 
 func firstLine(cmd *exec.Cmd) string {

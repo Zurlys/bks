@@ -112,6 +112,11 @@ func checkPassphrase(p string) error {
 // All three AES256 flags are required: on GnuPG 2.2.41, --cipher-algo AES256
 // without --s2k-cipher-algo AES256 yields a message whose passphrase door
 // fails with "Bad session key".
+//
+// --rfc4880 keeps the message readable by every GnuPG: from 2.3 on, gpg
+// writes OCB (AEAD) packets when the recipient keys advertise AEAD, which
+// GnuPG 2.2 cannot decrypt. It must come before the AES256 flags, which
+// override the older defaults it sets.
 func (g GPG) Encrypt(ctx context.Context, plaintext []byte, subkeys []string, passphrase string) ([]byte, error) {
 	if err := checkPassphrase(passphrase); err != nil {
 		return nil, err
@@ -122,6 +127,7 @@ func (g GPG) Encrypt(ctx context.Context, plaintext []byte, subkeys []string, pa
 	args := []string{
 		"--trust-model", "always", "--no-encrypt-to", "--no-symkey-cache",
 		"--pinentry-mode", "loopback", "--passphrase-fd", "3",
+		"--rfc4880",
 		"--cipher-algo", "AES256", "--s2k-cipher-algo", "AES256", "--s2k-digest-algo", "SHA512",
 	}
 	for _, s := range subkeys {
