@@ -39,7 +39,7 @@ cask "bks" do
     strategy :github_latest
   end
 
-  depends_on macos: ">= :ventura"
+  depends_on macos: :ventura
 
   # bks trusts only the bks-mac next to its real path: both stay in the
   # Caskroom, and only bks is linked onto the PATH.

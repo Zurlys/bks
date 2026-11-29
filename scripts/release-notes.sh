@@ -20,7 +20,7 @@ compare=$(awk -v v="$v" 'index($0, "[" v "]: ") == 1 { print substr($0, length(v
 
 brew=""
 if [ -n "${BKS_NOTARIZED:-}" ]; then
-  brew="With Homebrew: \`brew install --cask zurlys/tap/bks\` (the tap is updated shortly after each release). Or download:
+  brew="With Homebrew: \`brew trust --cask zurlys/tap/bks && brew install --cask zurlys/tap/bks\` (the tap is updated shortly after each release; existing installs: \`brew upgrade --cask bks\`). Or download:
 
 "
   signing="The binaries are signed with a Developer ID and notarized by Apple; the first time a downloaded copy runs, macOS checks that with Apple online. If macOS still refuses to run it (for example offline): \`xattr -dr com.apple.quarantine bks_${v}_darwin_*\`."

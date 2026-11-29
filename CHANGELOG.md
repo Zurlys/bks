@@ -4,6 +4,10 @@ All notable changes to bks. The format follows [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+### Changed
+
+- Homebrew install instructions include `brew trust --cask zurlys/tap/bks`: Homebrew 7 and later refuse casks from untrusted taps.
+
 ## [1.0.0] - 2026-11-29
 
 The first stable release of bks: a terminal password manager for macOS that keeps your passwords in one GPG-encrypted file you can always open with plain `gpg -d`, unlocked with Touch ID day to day.

@@ -2,7 +2,7 @@
 
 Everything you do day to day: opening the vault, finding and copying entries, adding and editing them, tags, one-time codes and every keyboard shortcut.
 
-Install with Homebrew, `brew install --cask zurlys/tap/bks` (upgrade with `brew upgrade --cask bks`), then run `bks init`. Other ways to install are in the [README](README.md).
+Install with Homebrew, `brew trust --cask zurlys/tap/bks` (Homebrew 7 and later ask for this once) and `brew install --cask zurlys/tap/bks` (upgrade with `brew upgrade --cask bks`), then run `bks init`. Other ways to install are in the [README](README.md).
 
 - [Open and unlock](#open-and-unlock)
 - [Vaults: where they live, and several of them](#vaults-where-they-live-and-several-of-them)

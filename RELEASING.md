@@ -109,6 +109,7 @@ bks is offered through a tap, `github.com/Zurlys/homebrew-tap`, as a **cask**: i
 Users install with:
 
 ```sh
+brew trust --cask zurlys/tap/bks     # Homebrew 7 and later refuse casks from untrusted taps
 brew install --cask zurlys/tap/bks
 ```
 
@@ -123,7 +124,7 @@ git clone git@github.com:Zurlys/homebrew-tap.git && cd homebrew-tap && mkdir Cas
 
 ```sh
 ~/Projects/bks/scripts/homebrew-cask.sh v1.0.0 > Casks/bks.rb   # checksums from the release's SHA256SUMS
-brew audit --cask --strict --online Casks/bks.rb
+brew audit --cask --strict --online zurlys/tap/bks   # after brew tap zurlys/tap and the trust step
 git add Casks/bks.rb && git commit -m "bks 1.0.0" && git push
 ```
 

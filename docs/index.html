@@ -136,7 +136,8 @@ cd bks &amp;&amp; make</pre>
   <section>
     <h2>Install</h2>
     <ol class="steps">
-      <li><p>Install bks with Homebrew: the signed, notarized build for your Mac.</p><pre><code>brew install --cask zurlys/tap/bks</code></pre><p>bks also needs <a href="https://gnupg.org">GnuPG</a>: <a href="https://gpgtools.org">GPG Suite</a>, or <code>brew install gnupg pinentry-mac</code>.</p></li>
+      <li><p>Install bks with Homebrew: the signed, notarized build for your Mac.</p><pre><code>brew trust --cask zurlys/tap/bks
+brew install --cask zurlys/tap/bks</code></pre><p>The first line is Homebrew 7's one-time permission for a cask from outside Homebrew itself.</p><p>bks also needs <a href="https://gnupg.org">GnuPG</a>: <a href="https://gpgtools.org">GPG Suite</a>, or <code>brew install gnupg pinentry-mac</code>.</p></li>
       <li><p>Create the vault. bks lists your GPG keys (or creates one), tells you exactly what to back up, and offers Touch ID. On another Mac it finds your vaults in iCloud Drive instead:</p><pre><code>bks init</code></pre></li>
       <li><p>Open it:</p><pre><code>bks</code></pre></li>
     </ol>

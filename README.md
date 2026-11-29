@@ -3,6 +3,7 @@
 A terminal password manager for macOS. Your passwords live in **one GPG-encrypted file**; you unlock it with **Touch ID** or your GPG passphrase, find entries with **fuzzy search**, copy with **Enter**, and it **locks when your screen locks**.
 
 ```sh
+brew trust --cask zurlys/tap/bks   # Homebrew 7 and later: allow this one cask from outside Homebrew
 brew install --cask zurlys/tap/bks
 bks init
 ```
@@ -51,6 +52,7 @@ Signed and notarized for Apple silicon and Intel; needs GnuPG ([GPG Suite](https
 ### With Homebrew
 
 ```sh
+brew trust --cask zurlys/tap/bks   # Homebrew 7 and later: allow this one cask from outside Homebrew
 brew install --cask zurlys/tap/bks     # install
 brew upgrade --cask bks                # later: a new version
 brew uninstall --cask bks              # remove the program (your vaults and settings stay)
@@ -76,7 +78,7 @@ Keep `bks` and `bks-mac` together: bks only trusts the helper built next to it.
 ## Quick start
 
 ```sh
-brew install --cask zurlys/tap/bks
+brew trust --cask zurlys/tap/bks && brew install --cask zurlys/tap/bks
 bks init            # pick one of your GPG keys (or create one), see what to back up, enable Touch ID
 bks                 # open the UI: type to search, enter copies the password
 ```
