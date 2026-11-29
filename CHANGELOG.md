@@ -4,6 +4,10 @@ All notable changes to bks. The format follows [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+## [0.1.0-beta.1] - 2026-11-29
+
+The first beta: what bks does is settled, and what matters now is that nothing gets lost. Recovery is written down and rehearsed, an expiring key or a fast or slow clock can no longer strand a vault, and the command set is smaller.
+
 **One way:** the first time this version saves a vault, it writes vault format 2. Alpha versions cannot open format 2 (they say "unsupported vault format 2"), so update bks on every Mac that opens the vault. This version still reads every earlier vault.
 
 ### Added
@@ -18,7 +22,7 @@ All notable changes to bks. The format follows [Keep a Changelog](https://keepac
 - An expired key no longer makes the vault unsaveable for good: every unlock takes the key from your keyring when it lasts longer there, so extending it and starting bks again is enough.
 - A Mac whose clock is behind no longer loses its own edits or deletions when vaults are merged.
 - A Mac that missed several unlock-secret changes (rotations) while away accepts the vault after asking, instead of calling it forged; "forged" now says how to re-trust a file that is really yours.
-- Vaults stay readable by GnuPG 2.2 (GPG Suite): keys bks creates no longer advertise AEAD, which made GnuPG 2.3+ write OCB packets. For other such keys bks prints the one-time `setpref` fix and takes the changed key at the next unlock.
+- Vaults stay readable by GnuPG 2.2 (GPG Suite): keys bks creates no longer advertise AEAD, which made GnuPG 2.3+ write OCB packets. When you pick another such key (`bks init`, `bks recipients add`), bks prints the one-time `setpref` fix; after it, the next unlock takes the changed key. Check an existing vault with `gpg --list-packets vault.gpg`: "ocb encrypted packet" means OCB.
 
 ### Changed
 
@@ -77,7 +81,8 @@ First public pre-release. Feedback and bug reports are very welcome; security is
 - Command line: `get`, `otp`, `ls`, `add`, `gen` (characters or EFF diceware), `recipients add/remove`, `rotate`, `touchid`, `version`.
 - 1Password import from `.1pux` exports, with a dry run that shows no secrets.
 
-[Unreleased]: https://github.com/Zurlys/bks/compare/v0.1.0-alpha.3...HEAD
+[Unreleased]: https://github.com/Zurlys/bks/compare/v0.1.0-beta.1...HEAD
+[0.1.0-beta.1]: https://github.com/Zurlys/bks/compare/v0.1.0-alpha.3...v0.1.0-beta.1
 [0.1.0-alpha.3]: https://github.com/Zurlys/bks/compare/v0.1.0-alpha.2...v0.1.0-alpha.3
 [0.1.0-alpha.2]: https://github.com/Zurlys/bks/compare/v0.1.0-alpha.1...v0.1.0-alpha.2
 [0.1.0-alpha.1]: https://github.com/Zurlys/bks/releases/tag/v0.1.0-alpha.1
