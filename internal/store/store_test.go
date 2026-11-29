@@ -522,3 +522,38 @@ func TestPassphraseDrillClock(t *testing.T) {
 		t.Fatal("a GPG unlock did not reset the drill")
 	}
 }
+
+// A vault whose key advertises AEAD (GnuPG 2.3+ keys) is written with OCB.
+// After the setpref fix bks suggests, the next unlock takes the changed key
+// and the vault goes back to the format every GnuPG reads.
+func TestAEADKeyFixedBySetpref(t *testing.T) {
+	e := newEnv(t)
+	if aead, err := e.s.User.AdvertisesAEAD(ctx, e.key.Primary); err != nil || !aead {
+		t.Skipf("this GnuPG does not give new keys AEAD (%v)", err)
+	}
+	sess := e.init(t)
+	add(t, e.s, sess, "one")
+	isOCB := func() bool {
+		ct, _ := os.ReadFile(e.s.VaultPath)
+		cmd := exec.Command("gpg", "--homedir", e.s.BKS.Home, "--batch", "--pinentry-mode", "error", "--list-only", "--list-packets")
+		cmd.Stdin = bytes.NewReader(ct)
+		out, _ := cmd.CombinedOutput()
+		return strings.Contains(string(out), "ocb encrypted packet") || strings.Contains(string(out), "aead encrypted packet")
+	}
+	if !isOCB() {
+		t.Fatal("expected OCB for a key that advertises AEAD")
+	}
+	gpgtest.SetPrefs(t, e.userHome, e.key.Primary, gpg.PreferencesWithoutAEAD)
+	var warned []string
+	e.s.Warn = func(m string) { warned = append(warned, m) }
+	sess = mustUnlock(t, e.s)
+	if !strings.Contains(strings.Join(warned, "\n"), "took its updated key") {
+		t.Fatalf("the changed key was not taken: %q", warned)
+	}
+	if isOCB() {
+		t.Fatal("still OCB after setpref and an unlock")
+	}
+	if len(sess.Vault.Entries) != 1 {
+		t.Fatalf("entries: %d", len(sess.Vault.Entries))
+	}
+}

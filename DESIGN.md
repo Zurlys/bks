@@ -58,7 +58,7 @@ vault.gpg = OpenPGP message (AES-256) containing JSON
 - **Encryption flags:** `--encrypt --symmetric --cipher-algo AES256 --s2k-cipher-algo AES256 --s2k-digest-algo SHA512 --no-symkey-cache --trust-model always --pinentry-mode loopback --passphrase-fd 3`. All three algorithm flags are required: on GnuPG 2.2, `--cipher-algo AES256` alone produces a file whose symmetric packet fails ("Bad session key").
 - **Verify before replace:** each save writes a temp file in the vault's directory, fsyncs it, decrypts it with U and compares, checks one public-key packet per pinned subkey, copies the old vault to this Mac's `previous.gpg`, then renames.
 - **Expiry:** at every unlock bks re-imports the recipients' keys and takes a key from your keyring when it lasts longer there, so extending a key (`gpg --quick-set-expire`) and unlocking again is all it takes. A key expiring within 30 days is reported at unlock; an expired one stops saves with the exact commands.
-- **OCB:** GnuPG 2.3+ writes OCB (AEAD) packets, which GnuPG 2.2 cannot read, when every recipient key advertises AEAD; no gpg option overrides that. Keys bks creates leave AEAD out of their preferences; for another key bks prints the `setpref` line that removes it, then takes the changed key at the next unlock.
+- **OCB:** GnuPG 2.3+ writes OCB (AEAD) packets, which GnuPG 2.2 cannot read, when every recipient key advertises AEAD; no gpg option overrides that. Keys bks creates leave AEAD out of their preferences. When another such key is chosen (`bks init`, `bks recipients add`), bks prints the `setpref` line that removes it; after it, the next unlock takes the changed key.
 
 ### JSON
 
