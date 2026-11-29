@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -408,8 +409,8 @@ func (s *Store) lastsLonger(ctx context.Context, a, b gpg.Key) bool {
 }
 
 // Save encrypts the vault to all recipients and to U, verifies the new file
-// through both checks, keeps the previous file in this Mac's state
-// (previous.gpg, one step back: open it by path to undo) and atomically
+// through both checks, keeps the previous file in this Mac's history (see
+// keepHistory) and atomically
 // replaces the vault. If another Mac saved since unlock, its changes are
 // merged in first (sess.Vault is updated in place).
 func (s *Store) Save(ctx context.Context, sess *Session) error {
@@ -477,10 +478,7 @@ func (s *Store) Save(ctx context.Context, sess *Session) error {
 		return fmt.Errorf("new vault file failed verification, vault left unchanged: %w", err)
 	}
 	if cur != nil {
-		if err := os.MkdirAll(s.StateDir, 0o700); err != nil {
-			return err
-		}
-		if err := writeFileAtomic(filepath.Join(s.StateDir, "previous.gpg"), cur); err != nil {
+		if err := s.keepHistory(cur); err != nil {
 			return err
 		}
 	}
@@ -497,6 +495,37 @@ func (s *Store) Save(ctx context.Context, sess *Session) error {
 		}
 	}
 	sess.conflicts = nil
+	return nil
+}
+
+// historyDays is how many dated copies keepHistory keeps.
+const historyDays = 30
+
+// keepHistory keeps, in this Mac's state, the vault as it was before the
+// first save of each day: history/<date>.gpg, the newest historyDays of
+// them. Opening a copy by path (bks -v …) undoes any mistake of the last
+// month without touching the vault.
+func (s *Store) keepHistory(old []byte) error {
+	dir := filepath.Join(s.StateDir, "history")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	name := filepath.Join(dir, s.Now().Local().Format("2006-01-02")+".gpg")
+	if _, err := os.Stat(name); err == nil {
+		return nil // today's first version is already kept
+	}
+	if err := writeFileAtomic(name, old); err != nil {
+		return err
+	}
+	_ = os.Remove(filepath.Join(s.StateDir, "previous.gpg")) // what 0.1.0-beta.1 kept instead
+	files, _ := filepath.Glob(filepath.Join(dir, "????-??-??.gpg"))
+	sort.Strings(files) // dates sort as text
+	for len(files) > historyDays {
+		if err := os.Remove(files[0]); err != nil {
+			return err
+		}
+		files = files[1:]
+	}
 	return nil
 }
 

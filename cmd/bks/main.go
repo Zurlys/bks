@@ -22,6 +22,7 @@ import (
 	"github.com/Zurlys/bks/internal/otp"
 	"github.com/Zurlys/bks/internal/search"
 	"github.com/Zurlys/bks/internal/store"
+	"github.com/Zurlys/bks/internal/tui"
 	"github.com/Zurlys/bks/internal/vault"
 )
 
@@ -36,7 +37,8 @@ usage:
           [--generate <len> [--no-symbols] | --words <n> | --password-stdin] [--otp-stdin]
           --otp asks for the otpauth:// URI or base32 secret on the terminal (hidden);
           --otp-stdin reads it from stdin. Secrets are never taken as arguments.
-  bks get [-f password|user|url|notes|title|<field>] <query>   print one field of exactly one entry
+  bks get [-f password|user|url|notes|title|<field>] <query>   one field of exactly one entry:
+                                                    copied in a terminal (cleared after 30 s), printed into a pipe
   bks otp <query>                                   print the current one-time code
   bks ls [<query>]                                  list entries (no secrets)
   bks gen [-l <len>] [--no-symbols] | --words <n> [--sep <s>]   generate a password (no vault needed)
@@ -327,7 +329,24 @@ func cmdGet(ctx context.Context, s *store.Store, args []string) error {
 	if !ok {
 		return exitError{2, fmt.Errorf("%q has no field %q", e.Title, *field)}
 	}
-	fmt.Println(val)
+	if !term.IsTerminal(int(os.Stdout.Fd())) {
+		fmt.Println(val) // into a pipe or a file: the caller asked for the value
+		return nil
+	}
+	// In a terminal, a printed secret would stay in the scrollback: copy it
+	// the way the UI does instead.
+	cb := clipboard.System{}
+	where := "this Mac only, "
+	if h, err := macos.FindHelper(); err == nil {
+		cb.Helper = &h
+	} else {
+		where = ""
+		fmt.Fprintf(os.Stderr, "bks: warning: %v: the copy can reach your other Apple devices and clipboard history\n", err)
+	}
+	if err := cb.Copy(val, tui.ClipboardClear); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "copied the %s of %q (%sclears in %s; pipe the command to print it)\n", *field, e.Title, where, tui.ClipboardClear)
 	return nil
 }
 

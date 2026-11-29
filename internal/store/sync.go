@@ -178,7 +178,7 @@ func (s *Store) RemoveRecipient(ctx context.Context, sess *Session, which string
 }
 
 // stateFiles are a vault's per-Mac state files, as MoveState moves them.
-var stateFiles = []string{"device.json", "last-good.gpg", "previous.gpg", "gnupg"}
+var stateFiles = []string{"device.json", "last-good.gpg", "history", "gnupg"}
 
 // MoveState moves a vault's per-Mac state from one directory to another
 // (used once, to give the vault from before several vaults existed its own

@@ -31,7 +31,7 @@ Only the latest `main` is supported; there are no maintained release branches ye
 
 - One OpenPGP message containing JSON, produced by the real `gpg` (no OpenPGP code in bks). AES-256 (`--cipher-algo`, `--s2k-cipher-algo` and `--s2k-digest-algo SHA512` are all set: GnuPG 2.2 with only `--cipher-algo AES256` produces a file whose passphrase packet fails to decrypt).
 - **Two ways in:** a public-key packet per recipient GPG subkey (pinned exactly, `fpr!`), and a symmetric packet for a random 256-bit unlock secret **U**. U is passed to gpg as 64 hex characters on a file descriptor — never raw bytes (gpg reads one line; raw bytes could be truncated), never in argv or the environment.
-- **Verify before replace:** every save writes a temp file, decrypts it through U and compares, checks one public-key packet per pinned subkey, and only then renames it over the vault (keeping the old one in this Mac's state as `previous.gpg`).
+- **Verify before replace:** every save writes a temp file, decrypts it through U and compares, checks one public-key packet per pinned subkey, and only then renames it over the vault (keeping the day's first old version in this Mac's `history/`, 30 days).
 - `gpg -d vault.gpg` always works for recovery.
 
 ### Unlocking
@@ -63,6 +63,7 @@ Only the latest `main` is supported; there are no maintained release branches ye
 
 ## Known findings and accepted risks
 
+- **History copies.** This Mac keeps the vault as it was on each of the last 30 days it changed, encrypted as it was then. After `bks recipients remove`, the removed key still opens those local copies until they age out; they never leave this Mac's state directory.
 - **Previous unlock secrets.** A vault keeps its last 3 unlock secrets, so a Mac that was away through up to 3 rotations still accepts it (after asking) and keeps its own edits. The cost: a copy encrypted with one of those older secrets, such as one planted by someone removed as a recipient who still has write access to your sync folder, can still have its entries merged, though never its recipients. Hence only 3.
 
 - **Snyk Code, LOW, "Device Authentication Bypass"** on `LAContext.evaluatePolicy` in `macos/bks-mac.swift`. Accepted: that call only chooses which message to show (cancelled, use GPG, unavailable). The secret is released by the Secure Enclave key, whose biometric access control the Secure Enclave enforces itself; a hooked or faked `evaluatePolicy` result yields an unauthenticated context and the key operation fails or asks again.

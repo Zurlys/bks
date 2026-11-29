@@ -11,6 +11,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/Zurlys/bks/internal/gpg"
 	"github.com/Zurlys/bks/internal/macos"
 	"github.com/Zurlys/bks/internal/store"
 	"github.com/Zurlys/bks/internal/vaults"
@@ -117,10 +118,13 @@ func newStore(v vaults.Vault) (*store.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.Confirm = confirm
+	s.Confirm = askConfirm
 	s.Warn = func(m string) { fmt.Fprintln(os.Stderr, "bks: warning:", m) }
 	return s, nil
 }
+
+// askConfirm asks a yes/no question on the terminal; tests replace it.
+var askConfirm = confirm
 
 // stateFor picks a new vault's state directory and refuses one that still
 // holds an earlier vault's pin (it would call the new vault forged).
@@ -190,6 +194,12 @@ func cmdInit(ctx context.Context, sel string, args []string) error {
 			return err
 		}
 		defer done()
+		if want.Name == "" && want.Path == "" {
+			more, err := addFromICloud(ctx, u, e, cfg)
+			if err != nil || !more {
+				return err
+			}
+		}
 		v, existing, err := chooseLocation(u, e, cfg, want)
 		if err != nil {
 			return err
@@ -253,6 +263,100 @@ func remember(out io.Writer, e vaults.Env, cfg *vaults.Config, v vaults.Vault) e
 		fmt.Fprintf(out, "Open it with: bks -v %s   (scripts: bks -v %s get …, or export BKS_VAULT=%s)\n", v.Name, v.Name, v.Name)
 	}
 	return nil
+}
+
+// unknownICloudVaults lists the vaults in iCloud Drive/bks/<name>/ that this
+// Mac's list does not have (made on another Mac), and the names of those
+// iCloud has not downloaded yet.
+func unknownICloudVaults(e vaults.Env, cfg *vaults.Config) (found []vaults.Vault, pending []string) {
+	if !e.ICloudAvailable() {
+		return nil, nil
+	}
+	dirs, _ := filepath.Glob(filepath.Join(e.ICloudDrive(), "bks", "*"))
+	for _, d := range dirs {
+		p := filepath.Join(d, "vault.gpg")
+		if cfg.FindPath(p) != nil {
+			continue
+		}
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+			found = append(found, vaults.Vault{Name: filepath.Base(d), Path: p})
+		} else if _, err := os.Stat(filepath.Join(d, ".vault.gpg.icloud")); err == nil {
+			pending = append(pending, filepath.Base(d))
+		}
+	}
+	return found, pending
+}
+
+// keyHere reports whether a secret key that opens the vault file at path is
+// on this Mac (or its smartcard): its public-key packets name the subkeys.
+func keyHere(ctx context.Context, user gpg.GPG, path string) (bool, error) {
+	ct, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	ids, _, err := user.Packets(ctx, ct)
+	if err != nil {
+		return false, err
+	}
+	keys, err := user.SecretKeys(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, k := range keys {
+		for _, id := range ids {
+			if k.KeyID == id && k.Token != "" && k.Token != "#" {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// addFromICloud offers the vaults found in iCloud Drive that this Mac does
+// not know yet, typically on a new Mac. more reports whether the person
+// also wants to create a new vault.
+func addFromICloud(ctx context.Context, u *ui, e vaults.Env, cfg *vaults.Config) (more bool, err error) {
+	found, pending := unknownICloudVaults(e, cfg)
+	for _, n := range pending {
+		u.say("iCloud Drive has the vault %q but has not downloaded it yet: open iCloud Drive/bks/%s in Finder, then run bks init again.\n", n, n)
+	}
+	if len(found) == 0 {
+		return true, nil
+	}
+	u.say("Vaults in iCloud Drive that this Mac does not know yet:\n")
+	for _, v := range found {
+		u.say("  %-16s %s\n", v.Name, e.Display(v.Path))
+	}
+	added := 0
+	for _, v := range found {
+		ok, err := u.yes(fmt.Sprintf("\nAdd %q to this Mac?", v.Name), true)
+		if err != nil {
+			return false, err
+		}
+		if !ok {
+			continue
+		}
+		for vaults.ValidName(v.Name) != nil || cfg.Find(v.Name) != nil {
+			if v.Name, err = u.ask("A name for it on this Mac (e.g. work): ", ""); err != nil {
+				return false, err
+			}
+		}
+		if here, err := keyHere(ctx, gpg.GPG{}, v.Path); err == nil && !here {
+			u.say("None of the GPG keys that open %q is on this Mac. Import your key backup first (gpg --import <file>), then run bks init again.\n", v.Name)
+			continue
+		}
+		v.State = e.StateFor(v.Name)
+		s, err := newStore(v)
+		if err == nil {
+			err = addExisting(ctx, u, e, cfg, v, s)
+		}
+		if err != nil {
+			u.say("Could not add %q: %v\n", v.Name, err)
+			continue
+		}
+		added++
+	}
+	return u.yes("\nCreate a new vault as well?", added == 0)
 }
 
 // chooseLocation asks for a new vault's name and place. existing: a vault

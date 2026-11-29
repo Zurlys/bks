@@ -269,7 +269,7 @@ func (c *Config) Rename(old, name string) error {
 
 var (
 	// ErrNone: no vault is configured yet.
-	ErrNone = errors.New("no vault yet: create one with bks init")
+	ErrNone = errors.New("no vault on this Mac yet: run bks init (it also finds the vaults already in iCloud Drive)")
 	// ErrChoose: several vaults and nothing says which.
 	ErrChoose = errors.New("several vaults: choose one with -v <name> (bks vault list), or set a default: bks vault default <name>")
 )

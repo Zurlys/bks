@@ -36,7 +36,7 @@ gpg       GnuPG 2.2+           all OpenPGP encryption and decryption
 | `~/.config/bks/vaults.json` | the vaults this Mac knows: name, path, state directory, default, last used, "don't remind" | **never** |
 | `<state>/device.json` | this Mac's pin of the vault's unlock secret, Touch ID key blob and sealed secret | **never** |
 | `<state>/last-good.gpg` | this Mac's last opened or saved copy of that vault | **never** |
-| `<state>/previous.gpg` | the vault as it was before this Mac's last save (open a copy of it by path to undo) | **never** |
+| `<state>/history/<date>.gpg` | the vault as it was before the first save of each day, the last 30 such days (open a copy by path to undo) | **never** |
 | `<state>/gnupg/` | bks's own GnuPG home for that vault: recipients' public keys only | **never** (rebuilt from the vault) |
 
 Each vault has its own state directory: `~/.local/state/bks/v/<name>`, or one derived from the path for a file opened by path that the config does not list (an old copy, say). A vault from before several vaults existed had its state in `~/.local/state/bks` itself; bks moves it once. A shared one would make each vault's pin reject the other. Vault names are 1–16 lowercase letters, digits and hyphens: short enough for gpg-agent's socket paths, and never containing the space, dot or brackets of a sync tool's conflict-copy name.
@@ -56,7 +56,7 @@ vault.gpg = OpenPGP message (AES-256) containing JSON
 - **Two GnuPG homes, never mixed.** Encryption and every unlock with U run in bks's own home, which holds public keys only — gpg there cannot offer U to a secret key or a smartcard. Your own home (`~/.gnupg`) is used only to decrypt with your key, through normal pinentry.
 - **Recipients are pinned to exact subkeys** (`--recipient <subkey-fingerprint>!`), with their armored public keys stored in the vault and imported into bks's home on each Mac. Adding a subkey to a key later never silently changes who can open the vault.
 - **Encryption flags:** `--encrypt --symmetric --cipher-algo AES256 --s2k-cipher-algo AES256 --s2k-digest-algo SHA512 --no-symkey-cache --trust-model always --pinentry-mode loopback --passphrase-fd 3`. All three algorithm flags are required: on GnuPG 2.2, `--cipher-algo AES256` alone produces a file whose symmetric packet fails ("Bad session key").
-- **Verify before replace:** each save writes a temp file in the vault's directory, fsyncs it, decrypts it with U and compares, checks one public-key packet per pinned subkey, copies the old vault to this Mac's `previous.gpg`, then renames.
+- **Verify before replace:** each save writes a temp file in the vault's directory, fsyncs it, decrypts it with U and compares, checks one public-key packet per pinned subkey, keeps the old vault in this Mac's `history/` (first save of the day), then renames.
 - **Expiry:** at every unlock bks re-imports the recipients' keys and takes a key from your keyring when it lasts longer there, so extending a key (`gpg --quick-set-expire`) and unlocking again is all it takes. A key expiring within 30 days is reported at unlock; an expired one stops saves with the exact commands.
 - **OCB:** GnuPG 2.3+ writes OCB (AEAD) packets, which GnuPG 2.2 cannot read, when every recipient key advertises AEAD; no gpg option overrides that. Keys bks creates leave AEAD out of their preferences. When another such key is chosen (`bks init`, `bks recipients add`), bks prints the `setpref` line that removes it; after it, the next unlock takes the changed key.
 

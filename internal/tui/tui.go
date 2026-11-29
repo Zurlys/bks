@@ -583,6 +583,7 @@ type row struct {
 	value  string
 	secret bool
 	otp    *otp.TOTP
+	note   string // dim text after the value, e.g. "until 2026-11-20"
 	copy   func() string
 }
 
@@ -601,6 +602,11 @@ func (m Model) rows() []row {
 	if e.Password != "" {
 		pw := e.Password
 		rs = append(rs, row{label: "password", value: pw, secret: true, copy: func() string { return pw }})
+	}
+	for _, h := range e.History { // newest first, as stored
+		pw := h.Password
+		rs = append(rs, row{label: "previous", value: pw, secret: true,
+			note: "until " + h.Until.Local().Format("2006-01-02"), copy: func() string { return pw }})
 	}
 	if t, err := otp.Parse(e.OTP); err == nil {
 		now := m.opt.Now
@@ -794,6 +800,9 @@ func (m Model) detailView(width, height int) string {
 				lines = append(lines, fmt.Sprintf("  %s %s", strings.Repeat(" ", labelWidth), c))
 			}
 			continue
+		}
+		if r.note != "" {
+			value += dim.Render("  " + r.note)
 		}
 		lines = append(lines, fmt.Sprintf("%s %s %s", marker, label, value))
 	}

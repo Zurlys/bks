@@ -92,8 +92,8 @@ func TestInitUnlockSave(t *testing.T) {
 	if _, err := os.Stat(e.s.VaultPath + ".bak"); err == nil {
 		t.Fatal("a .bak file next to the vault")
 	}
-	if _, err := os.Stat(filepath.Join(e.s.StateDir, "previous.gpg")); err != nil {
-		t.Fatalf("no previous.gpg in this Mac's state after the second save: %v", err)
+	if h, _ := filepath.Glob(filepath.Join(e.s.StateDir, "history", "*.gpg")); len(h) != 1 {
+		t.Fatalf("history after saves on one day: %v", h)
 	}
 	// plain gpg can always read the vault (disaster recovery)
 	out, err := exec.Command("gpg", "--homedir", e.userHome, "--batch", "--quiet", "--decrypt", e.s.VaultPath).Output()
@@ -394,8 +394,8 @@ func TestCopyToThenOpenThere(t *testing.T) {
 		t.Fatalf("entries after the move: %+v", s2.Vault.Entries)
 	}
 	add(t, moved, s2, "after move")
-	if _, err := os.Stat(filepath.Join(moved.StateDir, "previous.gpg")); err != nil {
-		t.Fatalf("no previous copy after saving the moved vault: %v", err)
+	if h, _ := filepath.Glob(filepath.Join(moved.StateDir, "history", "*.gpg")); len(h) == 0 {
+		t.Fatal("no history copy after saving the moved vault")
 	}
 	left, _ := filepath.Glob(filepath.Join(filepath.Dir(dest), ".*.tmp"))
 	if len(left) != 0 {
@@ -555,5 +555,50 @@ func TestAEADKeyFixedBySetpref(t *testing.T) {
 	}
 	if len(sess.Vault.Entries) != 1 {
 		t.Fatalf("entries: %d", len(sess.Vault.Entries))
+	}
+}
+
+// One dated copy per day, the version before that day's first save; the
+// newest historyDays are kept; a copy opened by path shows the old content.
+func TestHistoryKeepsDailyCopies(t *testing.T) {
+	e := newEnv(t)
+	day := time.Date(2026, 3, 1, 12, 0, 0, 0, time.Local)
+	e.s.Now = func() time.Time { return day }
+	sess := e.init(t)
+	add(t, e.s, sess, "day0") // first save of the day: keeps the empty vault
+	before, _ := os.ReadFile(e.s.VaultPath)
+	add(t, e.s, sess, "day0-later") // same day: the first copy stays
+	hist := filepath.Join(e.s.StateDir, "history")
+	first := filepath.Join(hist, "2026-03-01.gpg")
+	if b, _ := os.ReadFile(first); bytes.Equal(b, before) || len(b) == 0 {
+		t.Fatal("the day's copy was replaced by a later save, or is missing")
+	}
+	for i := 1; i <= historyDays+4; i++ {
+		day = day.AddDate(0, 0, 1)
+		add(t, e.s, sess, fmt.Sprintf("day%d", i))
+	}
+	files, _ := filepath.Glob(filepath.Join(hist, "*.gpg"))
+	if len(files) != historyDays {
+		t.Fatalf("kept %d copies, want %d", len(files), historyDays)
+	}
+	if _, err := os.Stat(first); err == nil {
+		t.Fatal("the oldest copy was not dropped")
+	}
+	// the copy from 3 days ago, opened by path, has the entries of that time
+	old := filepath.Join(e.dir, "old.gpg")
+	b, _ := os.ReadFile(filepath.Join(hist, day.AddDate(0, 0, -2).Format("2006-01-02")+".gpg"))
+	os.WriteFile(old, b, 0o600)
+	o := New(old, filepath.Join(e.dir, "s-old"), e.s.User)
+	t.Cleanup(func() { _ = exec.Command("gpgconf", "--homedir", o.BKS.Home, "--kill", "all").Run() })
+	o.Confirm = func(string) bool { return true }
+	got, err := o.UnlockGPG(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(got.Vault.Entries); n != 2+historyDays+4-3 {
+		t.Fatalf("old copy has %d entries", n)
+	}
+	if cur := mustUnlock(t, e.s); len(cur.Vault.Entries) != 2+historyDays+4 {
+		t.Fatalf("the vault itself changed: %d entries", len(cur.Vault.Entries))
 	}
 }

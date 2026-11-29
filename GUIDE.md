@@ -35,7 +35,7 @@ The first time a Mac opens a vault, bks shows how many entries it holds and whic
 
 bks remembers its vaults in `~/.config/bks/vaults.json`. When a vault is not in iCloud Drive, `bks` offers on start to move it there: `m` moves it, `enter` asks again next time, `n` stops asking for that vault.
 
-**On another Mac**, wait until iCloud Drive shows `bks/<name>/vault.gpg`, then run `bks init`, pick the same name and place, and answer yes to *Add it to this Mac?* bks unlocks it once with your GPG key and pins it to that Mac.
+**On another Mac**, import your GPG key, wait until iCloud Drive shows the `bks` folder, and run `bks init`: it lists the vaults there that this Mac does not know yet and offers to add each one (it unlocks it once with your GPG key and asks you to trust it). If your key is not on that Mac yet, it says so.
 
 **Several vaults** (personal, work, …): run `bks init <name>` for each, e.g. `bks init work`. Each has its own GPG keys, its own Touch ID enrolment and its own lock. With more than one, `bks` asks which to open (enter takes the last one used); the vault's name stays in the header and on the lock screen. **`ctrl-v`** switches: bks wipes the open vault from memory (it restarts, as when it locks), shows the list with the other vault preselected, and you unlock that one. Pick one directly with `-v`:
 
@@ -216,6 +216,8 @@ Locking closes the UI and restarts bks at the lock screen, so nothing decrypted 
 | `tab` / `esc` / `←` | back to the list |
 | `ctrl-u`, `ctrl-o`, `ctrl-n`, `ctrl-e`, `ctrl-d` | as in the list |
 
+The earlier passwords of an entry (the last 5) are listed as `previous`, with the date they were replaced: hidden like the password, `r` reveals and `enter` copies.
+
 ### Edit form
 
 | Key | Action |
@@ -240,7 +242,7 @@ All other keys type into the field: `ctrl-u` and `ctrl-o` edit text here instead
 | Command | What it does |
 |---|---|
 | `bks` | open the UI |
-| `bks get <search>` | print the password of the one matching entry |
+| `bks get <search>` | copy the password of the one matching entry (this Mac only, cleared after 30 s); piped into another command it prints the value instead |
 | `bks get -f user <search>` | print another field: `user`, `url`, `notes`, `title` or a custom field's name |
 | `bks otp <search>` | print the current one-time code |
 | `bks ls [<search>]` | list entries (no secrets) |

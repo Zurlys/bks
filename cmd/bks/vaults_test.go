@@ -488,3 +488,64 @@ func TestInitArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestUnknownICloudVaults(t *testing.T) {
+	e := fakeHome(t, true)
+	writeFile(t, e.ICloudPath("alpha"), "x")
+	writeFile(t, filepath.Join(filepath.Dir(e.ICloudPath("bravo")), ".vault.gpg.icloud"), "stub")
+	writeFile(t, e.ICloudPath("charlie"), "x")
+	cfg := &vaults.Config{}
+	_ = cfg.Add(vaults.Vault{Name: "charlie", Path: e.ICloudPath("charlie"), State: e.StateFor("charlie")})
+	found, pending := unknownICloudVaults(e, cfg)
+	if len(found) != 1 || found[0].Name != "alpha" || found[0].Path != e.ICloudPath("alpha") {
+		t.Fatalf("found %+v", found)
+	}
+	if len(pending) != 1 || pending[0] != "bravo" {
+		t.Fatalf("pending %v", pending)
+	}
+	if f, p := unknownICloudVaults(fakeHome(t, false), cfg); f != nil || p != nil {
+		t.Fatal("found vaults without iCloud Drive")
+	}
+}
+
+// On a new Mac, bks init offers the vaults already in iCloud Drive: it adds
+// the one this Mac's key opens and says what to do about the other.
+func TestInitFindsICloudVaults(t *testing.T) {
+	e := fakeHome(t, true)
+	gpgtest.Isolate(t)
+	t.Setenv("BKS_HELPER", "/nonexistent/bks-mac")
+	userHome, otherHome := gpgtest.Home(t), gpgtest.Home(t)
+	key := gpgtest.NewKey(t, userHome, "me@test.invalid", "")
+	other := gpgtest.NewKey(t, otherHome, "other@test.invalid", "")
+	t.Setenv("GNUPGHOME", userHome) // this Mac's keyring
+	old := askConfirm
+	askConfirm = func(string) bool { return true }
+	t.Cleanup(func() { askConfirm = old })
+
+	// "Another Mac" made two vaults: one for our key, one for a key not here.
+	for name, k := range map[string]struct{ home, fpr string }{
+		"personal": {userHome, key.Primary}, "theirs": {otherHome, other.Primary},
+	} {
+		s := store.New(e.ICloudPath(name), filepath.Join(e.Home, "other-mac", name), gpg.GPG{Home: k.home})
+		t.Cleanup(func() { _ = exec.Command("gpgconf", "--homedir", s.BKS.Home, "--kill", "all").Run() })
+		if _, err := s.Init(ctx, []string{k.fpr}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := &vaults.Config{}
+	u, out := testUI("y", "y", "")
+	more, err := addFromICloud(ctx, u, e, cfg)
+	if err != nil || more {
+		t.Fatalf("more %v, err %v\n%s", more, err, out)
+	}
+	if cfg.Find("personal") == nil || cfg.Find("theirs") != nil {
+		t.Fatalf("config: %+v\n%s", cfg.Vaults, out)
+	}
+	if !strings.Contains(out.String(), "None of the GPG keys that open \"theirs\" is on this Mac") {
+		t.Fatalf("no advice for the vault this Mac cannot open:\n%s", out)
+	}
+	reloaded, _ := vaults.Load(e)
+	if v := reloaded.Find("personal"); v == nil || v.State != e.StateFor("personal") {
+		t.Fatalf("saved config: %+v", reloaded.Vaults)
+	}
+}

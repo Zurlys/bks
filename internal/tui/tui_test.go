@@ -660,3 +660,37 @@ func TestNoticesAfterSave(t *testing.T) {
 		t.Fatalf("notice not shown:\n%s", v)
 	}
 }
+
+// Previous passwords show in the entry view: masked, dated, copyable.
+func TestPreviousPasswordsInDetail(t *testing.T) {
+	h := newHarness(t)
+	e := h.entry("GitHub")
+	old := e.Password
+	upd := *e
+	upd.Password = "new-" + secret(t)
+	if _, err := h.m.opt.Vault.Update(e.ID, upd, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	h.typ("github")
+	h.key(tea.KeyTab)
+	v := h.m.View()
+	if !strings.Contains(v, "previous") || !strings.Contains(v, "until ") {
+		t.Fatalf("no previous password row:\n%s", v)
+	}
+	if strings.Contains(v, old) {
+		t.Fatal("the previous password is shown unmasked")
+	}
+	idx := -1
+	for i, r := range h.m.rows() {
+		if r.label == "previous" {
+			idx = i
+		}
+	}
+	for h.m.row < idx {
+		h.key(tea.KeyDown)
+	}
+	h.key(tea.KeyEnter)
+	if h.lastCopy() != old {
+		t.Fatal("enter on the previous row did not copy the previous password")
+	}
+}

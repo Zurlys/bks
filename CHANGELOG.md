@@ -4,6 +4,17 @@ All notable changes to bks. The format follows [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+### Added
+
+- On a new Mac, `bks init` finds the vaults already in iCloud Drive and offers to add each one; if no key that opens a vault is on that Mac, it says to import the key backup first.
+- The entry view lists earlier passwords (the last 5) as `previous`, with the date they were replaced: hidden, revealable and copyable.
+- This Mac keeps a dated copy of the vault for each of the last 30 days it changed (`~/.local/state/bks/v/<name>/history/`), so any mistake of the last month can be undone by opening a copy.
+
+### Changed
+
+- `bks get` in a terminal copies the value (this Mac only, cleared after 30 s) instead of printing it into the scrollback; piped into another command it still prints.
+- The single `previous.gpg` of 0.1.0-beta.1 is replaced by the dated copies and removed at the next save.
+
 ## [0.1.0-beta.1] - 2026-11-29
 
 The first beta: what bks does is settled, and what matters now is that nothing gets lost. Recovery is written down and rehearsed, an expiring key or a fast or slow clock can no longer strand a vault, and the command set is smaller.
