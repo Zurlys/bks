@@ -120,15 +120,25 @@ gh repo create Zurlys/homebrew-tap --public --description "Homebrew tap for bks"
 git clone git@github.com:Zurlys/homebrew-tap.git && cd homebrew-tap && mkdir Casks
 ```
 
-**For each release** (after it is published, only for signed releases):
+**For each release** the release workflow updates the tap itself, as its last step: for a signed release without a hyphen in its tag, it writes `Casks/bks.rb` from the release's `SHA256SUMS` (`scripts/homebrew-cask.sh`) and pushes it, so `brew upgrade --cask bks` gets the new version right away. Pre-releases (`v1.1.0-rc.1`) and unsigned releases leave the tap alone.
+
+It pushes with a **deploy key**: an SSH key that may write to `Zurlys/homebrew-tap` and nothing else, and does not expire. Its private half is the secret `TAP_DEPLOY_KEY` in the `release` environment. The workflow checks GitHub's host key against the keys GitHub publishes through its API. Set it up once, from a terminal; the private key never lands on disk outside a temporary folder:
 
 ```sh
-~/Projects/bks/scripts/homebrew-cask.sh v1.0.0 > Casks/bks.rb   # checksums from the release's SHA256SUMS
-brew audit --cask --strict --online zurlys/tap/bks   # after brew tap zurlys/tap and the trust step
-git add Casks/bks.rb && git commit -m "bks 1.0.0" && git push
+d=$(mktemp -d) && ssh-keygen -t ed25519 -N '' -C 'bks release workflow' -f "$d/key" -q \
+  && gh repo deploy-key add "$d/key.pub" --repo Zurlys/homebrew-tap --title 'bks release workflow' --allow-write \
+  && gh secret set TAP_DEPLOY_KEY --env release --repo Zurlys/bks < "$d/key"; rm -rf "$d"
 ```
 
-Later the release workflow can do this step itself, with a token that may push to the tap.
+Without `TAP_DEPLOY_KEY` the step only warns, and the tap is updated by hand:
+
+```sh
+cd ~/Projects/homebrew-tap
+~/Projects/bks/scripts/homebrew-cask.sh v1.0.0 > Casks/bks.rb   # checksums from the release's SHA256SUMS
+git commit -am "bks 1.0.0" && git push
+```
+
+To revoke the workflow's access: delete the deploy key in the tap's Settings → Deploy keys.
 
 ### homebrew-core and homebrew-cask (the main repositories)
 

@@ -6,6 +6,7 @@ All notable changes to bks. The format follows [Keep a Changelog](https://keepac
 
 ### Changed
 
+- The release workflow updates the Homebrew tap itself, so `brew upgrade --cask bks` gets a new version as soon as it is released.
 - Homebrew install instructions include `brew trust --cask zurlys/tap/bks`: Homebrew 7 and later refuse casks from untrusted taps.
 
 ## [1.0.0] - 2026-11-29

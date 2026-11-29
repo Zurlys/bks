@@ -129,8 +129,44 @@ jobs:
             --title "bks $GITHUB_REF_NAME" \
             --notes-file "$RUNNER_TEMP/release-notes.md"
 
+      # The Homebrew cask points at the signed, notarized archives, so only
+      # signed stable releases go to the tap. TAP_DEPLOY_KEY is a deploy key
+      # that may write to Zurlys/homebrew-tap and nothing else.
+      - name: Update the Homebrew tap
+        if: vars.APPLE_TEAM_ID != '' && !contains(github.ref_name, '-')
+        env:
+          TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$TAP_DEPLOY_KEY" ]; then
+            echo "::warning::no TAP_DEPLOY_KEY in the release environment: update the tap by hand (RELEASING.md, Homebrew)"
+            exit 0
+          fi
+          d="$RUNNER_TEMP/tap"
+          mkdir -p "$d"
+          trap 'rm -rf "$d"' EXIT
+          (umask 077 && printf '%s\n' "$TAP_DEPLOY_KEY" > "$d/key")
+          unset TAP_DEPLOY_KEY
+          # GitHub's SSH host keys, from its API over HTTPS: no trust on first use.
+          gh api meta --jq '.ssh_keys[]' | sed 's/^/github.com /' > "$d/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $d/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$d/known_hosts -o StrictHostKeyChecking=yes"
+          git clone -q git@github.com:Zurlys/homebrew-tap.git "$d/repo"
+          mkdir -p "$d/repo/Casks"
+          scripts/homebrew-cask.sh "$GITHUB_REF_NAME" dist/SHA256SUMS > "$d/repo/Casks/bks.rb"
+          cd "$d/repo" || exit 1
+          git add Casks/bks.rb
+          if git diff --cached --quiet; then
+            echo "the tap already has bks ${GITHUB_REF_NAME#v}"
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "bks ${GITHUB_REF_NAME#v}"
+          git push -q origin HEAD
+          echo "tap updated: brew upgrade --cask bks now gets ${GITHUB_REF_NAME#v}"
+
       - name: Remove signing material
         if: always()
         run: |
           security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP/notary.p8"
+          rm -rf "$RUNNER_TEMP/tap"

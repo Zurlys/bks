@@ -1,18 +1,24 @@
 #!/bin/sh
-# Print the Homebrew cask for a published release, with the checksums from
-# its SHA256SUMS. It goes to the tap github.com/Zurlys/homebrew-tap as
-# Casks/bks.rb:
+# Print the Homebrew cask for a release, with the checksums from its
+# SHA256SUMS: downloaded from the release, or a local file (the release
+# workflow passes dist/SHA256SUMS). It goes to the tap
+# github.com/Zurlys/homebrew-tap as Casks/bks.rb:
 #   scripts/homebrew-cask.sh v1.0.0 > ../homebrew-tap/Casks/bks.rb
+#   scripts/homebrew-cask.sh v1.0.0 dist/SHA256SUMS
 set -eu
 
 tag="${1:-}"
 case "$tag" in
   v[0-9]*.[0-9]*.[0-9]*) ;;
-  *) echo "usage: $0 vMAJOR.MINOR.PATCH" >&2; exit 2 ;;
+  *) echo "usage: $0 vMAJOR.MINOR.PATCH [SHA256SUMS]" >&2; exit 2 ;;
 esac
 v="${tag#v}"
 
-sums=$(curl -fsSL "https://github.com/Zurlys/bks/releases/download/$tag/SHA256SUMS")
+if [ -n "${2:-}" ]; then
+  sums=$(cat "$2")
+else
+  sums=$(curl -fsSL "https://github.com/Zurlys/bks/releases/download/$tag/SHA256SUMS")
+fi
 sum() { printf '%s\n' "$sums" | awk -v f="bks_${v}_darwin_$1.tar.gz" '$2 == f { print $1 }'; }
 arm=$(sum arm64)
 universal=$(sum universal)
