@@ -41,21 +41,17 @@ type Env struct {
 	Config string // the config file
 }
 
-// DefaultEnv is the real home, with $BKS_CONFIG overriding the config file.
+// DefaultEnv is the real home.
 func DefaultEnv() (Env, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return Env{}, err
 	}
-	cfg := os.Getenv("BKS_CONFIG")
-	if cfg == "" {
-		cfg = filepath.Join(home, ".config", "bks", "vaults.json")
-	}
-	return Env{Home: home, Config: cfg}, nil
+	return Env{Home: home, Config: filepath.Join(home, ".config", "bks", "vaults.json")}, nil
 }
 
-// LegacyVault and LegacyState are where bks kept its only vault before it
-// knew several; that vault keeps its state directory.
+// LegacyVault and LegacyState are where bks kept its only vault and its
+// state before it knew several; that state is moved to StateFor("personal").
 func (e Env) LegacyVault() string {
 	return filepath.Join(e.Home, ".local", "share", "bks", "vault.gpg")
 }
@@ -66,11 +62,9 @@ func (e Env) LegacyState() string { return filepath.Join(e.Home, ".local", "stat
 func (e Env) StateFor(name string) string { return filepath.Join(e.LegacyState(), "v", name) }
 
 // adHocState is the state directory of a vault file opened by path that
-// the config does not list: derived from the path, never shared.
+// the config does not list (e.g. an old copy): derived from the path, never
+// shared.
 func (e Env) adHocState(path string) string {
-	if path == e.LegacyVault() {
-		return e.LegacyState()
-	}
 	sum := sha256.Sum256([]byte(path))
 	return filepath.Join(e.LegacyState(), "p", hex.EncodeToString(sum[:6]))
 }
@@ -288,25 +282,16 @@ func IsPath(s string) bool {
 // Resolve picks the vault for sel (from -v, else $BKS_VAULT): a name, or a
 // path (listed or not). With neither, the only vault; with several it
 // returns ErrChoose, and the caller asks (UI) or uses the default.
-// stateOverride ($BKS_STATE_DIR) applies only to a vault given by path, so
-// two vaults can never share a state directory through it.
-func (c *Config) Resolve(e Env, sel, stateOverride string) (Vault, error) {
+func (c *Config) Resolve(e Env, sel string) (Vault, error) {
 	if sel != "" && IsPath(sel) {
 		p, err := e.Expand(sel)
 		if err != nil {
 			return Vault{}, err
 		}
-		v := Vault{Path: p, State: e.adHocState(p)}
 		if known := c.FindPath(p); known != nil {
-			v = *known
+			return *known, nil
 		}
-		if stateOverride != "" {
-			v.State = stateOverride
-		}
-		return v, nil
-	}
-	if stateOverride != "" {
-		return Vault{}, errors.New("BKS_STATE_DIR works only with a vault given by path (BKS_VAULT=/path/to/vault.gpg)")
+		return Vault{Path: p, State: e.adHocState(p)}, nil
 	}
 	if sel != "" {
 		if v := c.Find(sel); v != nil {

@@ -727,7 +727,7 @@ func (m Model) rightView(width, height int) string {
 func (m Model) listView(width, height int) string {
 	if len(m.matches) == 0 {
 		if len(m.opt.Vault.Entries) == 0 {
-			return dim.Render("empty vault: add entries with\nbks add --title …")
+			return dim.Render("empty vault: ctrl-n adds an entry")
 		}
 		return dim.Render("no matches")
 	}

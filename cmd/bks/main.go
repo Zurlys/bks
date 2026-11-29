@@ -1,5 +1,5 @@
-// Command bks is a terminal password manager: a GPG-encrypted vault with
-// fuzzy search, TOTP and (later) Touch ID unlock. See DESIGN.md.
+// Command bks is a terminal password manager: GPG-encrypted vaults with
+// fuzzy search, one-time codes and Touch ID unlock. See DESIGN.md.
 package main
 
 import (
@@ -36,14 +36,13 @@ usage:
           [--generate <len> [--no-symbols] | --words <n> | --password-stdin] [--otp-stdin]
           --otp asks for the otpauth:// URI or base32 secret on the terminal (hidden);
           --otp-stdin reads it from stdin. Secrets are never taken as arguments.
-  bks get [-f password|user|url|notes|otp|<field>] <query>   print one field of exactly one entry
+  bks get [-f password|user|url|notes|title|<field>] <query>   print one field of exactly one entry
   bks otp <query>                                   print the current one-time code
   bks ls [<query>]                                  list entries (no secrets)
   bks gen [-l <len>] [--no-symbols] | --words <n> [--sep <s>]   generate a password (no vault needed)
   bks recipients [list]                             show who can open the vault
   bks recipients add <key>                          add another GPG key (e.g. a backup)
   bks recipients remove <key|label>                 remove one; rotates the unlock secret
-  bks rotate                                        new unlock secret (other Macs confirm once)
   bks import 1password <file.1pux> [--dry-run] [--archived]
                                                     import a 1Password export (try --dry-run first)
   bks touchid [status|enroll|remove]                Touch ID unlock on this Mac
@@ -56,15 +55,13 @@ usage:
 several vaults: bks -v <name> [command]  (or bks <command> -v <name> …)
   The UI asks which one to open; commands without -v use the default vault.
 
-unlocking: Touch ID when enrolled (its dialog offers "Use GPG passphrase"), else GPG.
-BKS_UNLOCK=gpg skips Touch ID.
+unlocking: Touch ID when enrolled (its dialog offers "Use GPG passphrase"), else GPG;
+every 30 days of Touch ID, the UI asks for the GPG passphrase once.
 
 search: every word must match (fuzzy, any order, accents ignored); #tag matches tags only
 
 environment:
-  BKS_VAULT      a vault name or path, like -v
-  BKS_CONFIG     the list of vaults (default ~/.config/bks/vaults.json)
-  BKS_STATE_DIR  per-Mac state, only with BKS_VAULT=<path>
+  BKS_VAULT      a vault name or path, like -v (the list of vaults: ~/.config/bks/vaults.json)
 `
 
 // exitError carries a specific exit code.
@@ -104,7 +101,7 @@ func run(ctx context.Context, args []string) error {
 			return clipboard.RunClear(args[1:], os.Stdin)
 		case "gen":
 			return cmdGen(args[1:])
-		case "vault", "vaults":
+		case "vault":
 			return cmdVault(ctx, args[1:])
 		case "init":
 			return cmdInit(ctx, sel, args[1:])
@@ -127,14 +124,12 @@ func run(ctx context.Context, args []string) error {
 		return cmdGet(ctx, s, args[1:])
 	case "otp":
 		return cmdOTP(ctx, s, args[1:])
-	case "ls", "list":
+	case "ls":
 		return cmdList(ctx, s, args[1:])
 	case "recipients":
 		return cmdRecipients(ctx, s, args[1:])
 	case "touchid":
 		return cmdTouchID(ctx, s, args[1:])
-	case "rotate":
-		return cmdRotate(ctx, s)
 	case "import":
 		return cmdImport(ctx, s, args[1:])
 	}
@@ -159,9 +154,9 @@ func flags(name string) *flag.FlagSet {
 
 // unlock opens the vault: with Touch ID when it is enrolled on this Mac
 // (its dialog offers "Use GPG passphrase"), otherwise with GPG via
-// pinentry. BKS_UNLOCK=gpg skips Touch ID.
+// pinentry.
 func unlock(ctx context.Context, s *store.Store) (*store.Session, error) {
-	if !s.TouchIDEnrolled() || os.Getenv("BKS_UNLOCK") == "gpg" {
+	if !s.TouchIDEnrolled() {
 		return s.UnlockGPG(ctx)
 	}
 	h, err := macos.FindHelper()
@@ -312,16 +307,13 @@ func cmdAdd(ctx context.Context, s *store.Store, args []string) error {
 
 func cmdGet(ctx context.Context, s *store.Store, args []string) error {
 	fs := flags("get")
-	field := fs.String("f", "password", "field: password, user, url, notes, title or a custom field name")
+	field := fs.String("f", "password", "field: password, user, url, notes, title or a custom field name (one-time codes: bks otp)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	query := strings.Join(fs.Args(), " ")
 	if strings.TrimSpace(query) == "" {
 		return errors.New("get: a query is required")
-	}
-	if strings.EqualFold(*field, "otp") {
-		return printOTP(ctx, s, query)
 	}
 	sess, err := unlock(ctx, s)
 	if err != nil {
@@ -499,20 +491,6 @@ func cmdRecipients(ctx context.Context, s *store.Store, args []string) error {
 		return printRecipients(ctx, s, sess.Vault)
 	}
 	return errors.New("usage: bks recipients [list] | add <key> | remove <key|label>")
-}
-
-func cmdRotate(ctx context.Context, s *store.Store) error {
-	sess, err := unlock(ctx, s)
-	if err != nil {
-		return err
-	}
-	touch, err := s.Rotate(ctx, sess)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintln(os.Stderr, "rotated the vault's unlock secret; other Macs will ask once to accept it")
-	reenrollTouchID(ctx, s, sess, touch)
-	return nil
 }
 
 // reenrollTouchID seals the new unlock secret after a rotation, when Touch

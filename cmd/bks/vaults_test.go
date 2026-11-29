@@ -30,9 +30,7 @@ func fakeHome(t *testing.T, icloud bool) vaults.Env {
 	}
 	t.Cleanup(func() { os.RemoveAll(home) })
 	t.Setenv("HOME", home)
-	t.Setenv("BKS_CONFIG", "")
 	t.Setenv("BKS_VAULT", "")
-	t.Setenv("BKS_STATE_DIR", "")
 	e, err := vaults.DefaultEnv()
 	if err != nil || e.Home != home {
 		t.Fatalf("env %+v, %v", e, err)
@@ -88,6 +86,7 @@ func TestTakeVaultFlag(t *testing.T) {
 		{[]string{"get", "-v", "work", "x"}, []string{"get", "x"}, "work"},
 		{[]string{"--vault=work", "ls"}, []string{"ls"}, "work"},
 		{[]string{"ls", "--vault", "~/v.gpg"}, []string{"ls"}, "~/v.gpg"},
+		{[]string{"-vault", "x", "ls"}, []string{"-vault", "x", "ls"}, ""},                             // one spelling: -v or --vault
 		{[]string{"get", "-f", "user", "-v", "work"}, []string{"get", "-f", "user", "-v", "work"}, ""}, // left for the flag error
 	} {
 		rest, sel, err := takeVaultFlag(c.in)
@@ -243,7 +242,7 @@ func TestChooseLocation(t *testing.T) {
 
 	// first vault: name defaults to personal, place to iCloud Drive
 	u, out := testUI("", "", "")
-	v, existing, err := chooseLocation(u, e, cfg, vaults.Vault{}, "")
+	v, existing, err := chooseLocation(u, e, cfg, vaults.Vault{})
 	if err != nil || existing {
 		t.Fatalf("%v %v\n%s", existing, err, out)
 	}
@@ -257,7 +256,7 @@ func TestChooseLocation(t *testing.T) {
 	// second vault: a name is required and must be valid and new
 	_ = cfg.Add(v)
 	u, out = testUI("", "Work", "personal", "work", "2")
-	v, _, err = chooseLocation(u, e, cfg, vaults.Vault{}, "")
+	v, _, err = chooseLocation(u, e, cfg, vaults.Vault{})
 	if err != nil || v.Name != "work" || v.Path != e.LocalPath("work") {
 		t.Fatalf("second vault: %+v, %v\n%s", v, err, out)
 	}
@@ -269,7 +268,7 @@ func TestChooseLocation(t *testing.T) {
 	other := filepath.Join(e.Home, "Vaults")
 	_ = os.MkdirAll(other, 0o700)
 	u, _ = testUI("3", other)
-	v, _, err = chooseLocation(u, e, cfg, vaults.Vault{Name: "team"}, "")
+	v, _, err = chooseLocation(u, e, cfg, vaults.Vault{Name: "team"})
 	if err != nil || v.Path != filepath.Join(other, "vault.gpg") {
 		t.Fatalf("other folder: %+v, %v", v, err)
 	}
@@ -277,7 +276,7 @@ func TestChooseLocation(t *testing.T) {
 	// a file already there (synced from another Mac): add it
 	writeFile(t, e.ICloudPath("shared"), "theirs")
 	u, _ = testUI("1", "")
-	v, existing, err = chooseLocation(u, e, cfg, vaults.Vault{Name: "shared"}, "")
+	v, existing, err = chooseLocation(u, e, cfg, vaults.Vault{Name: "shared"})
 	if err != nil || !existing || v.Path != e.ICloudPath("shared") {
 		t.Fatalf("existing: %+v %v %v", v, existing, err)
 	}
@@ -285,18 +284,18 @@ func TestChooseLocation(t *testing.T) {
 	// the folder exists in iCloud but no file yet: ask, default no
 	_ = os.MkdirAll(filepath.Dir(e.ICloudPath("late")), 0o700)
 	u, out = testUI("1", "")
-	if _, _, err = chooseLocation(u, e, cfg, vaults.Vault{Name: "late"}, ""); err == nil {
+	if _, _, err = chooseLocation(u, e, cfg, vaults.Vault{Name: "late"}); err == nil {
 		t.Fatalf("created next to a vault still syncing\n%s", out)
 	}
 	u, _ = testUI("1", "y")
-	if v, existing, err = chooseLocation(u, e, cfg, vaults.Vault{Name: "late"}, ""); err != nil || existing {
+	if v, existing, err = chooseLocation(u, e, cfg, vaults.Vault{Name: "late"}); err != nil || existing {
 		t.Fatalf("confirmed: %+v %v %v", v, existing, err)
 	}
 
 	// a stale state directory with an earlier vault's pin is refused
 	writeFile(t, filepath.Join(e.StateFor("old"), "device.json"), "{}")
 	u, _ = testUI("2")
-	if _, _, err = chooseLocation(u, e, cfg, vaults.Vault{Name: "old"}, ""); err == nil {
+	if _, _, err = chooseLocation(u, e, cfg, vaults.Vault{Name: "old"}); err == nil {
 		t.Fatal("reused a state directory holding another vault's pin")
 	}
 }
@@ -374,13 +373,45 @@ func TestOpenStoreChoice(t *testing.T) {
 func TestLegacyVaultAdopted(t *testing.T) {
 	e := fakeHome(t, false)
 	writeFile(t, e.LegacyVault(), "old")
+	writeFile(t, filepath.Join(e.LegacyState(), "device.json"), `{"unlock_secret_sha256":"pin"}`)
+	writeFile(t, filepath.Join(e.LegacyState(), "last-good.gpg"), "lg")
 	s, err := openStore("")
-	if err != nil || s.VaultPath != e.LegacyVault() || s.StateDir != e.LegacyState() {
+	if err != nil || s.VaultPath != e.LegacyVault() || s.StateDir != e.StateFor("personal") {
 		t.Fatalf("legacy: %+v, %v", s, err)
 	}
 	cfg, _ := vaults.Load(e)
-	if cfg.Default != "personal" || cfg.Find("personal") == nil {
+	if cfg.Default != "personal" || cfg.Find("personal") == nil || cfg.Find("personal").State != e.StateFor("personal") {
 		t.Fatalf("config after adoption: %+v", cfg)
+	}
+	// the state moved, nothing left behind or lost
+	for _, name := range []string{"device.json", "last-good.gpg"} {
+		if _, err := os.Stat(filepath.Join(e.StateFor("personal"), name)); err != nil {
+			t.Errorf("%s not moved: %v", name, err)
+		}
+		if _, err := os.Stat(filepath.Join(e.LegacyState(), name)); err == nil {
+			t.Errorf("%s left in the old place", name)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(e.StateFor("personal"), "device.json")); !strings.Contains(string(b), `"pin"`) {
+		t.Errorf("device.json content: %q", b)
+	}
+}
+
+// The move never overwrites: if the new place already holds state, the old
+// layout stays and keeps working.
+func TestLegacyStateNotMovedOverExisting(t *testing.T) {
+	e := fakeHome(t, false)
+	writeFile(t, e.LegacyVault(), "old")
+	writeFile(t, filepath.Join(e.LegacyState(), "device.json"), "legacy")
+	writeFile(t, filepath.Join(e.StateFor("personal"), "device.json"), "other")
+	s, err := openStore("")
+	if err != nil || s.StateDir != e.LegacyState() {
+		t.Fatalf("should keep the old layout: %+v, %v", s, err)
+	}
+	for dir, want := range map[string]string{e.LegacyState(): "legacy", e.StateFor("personal"): "other"} {
+		if b, _ := os.ReadFile(filepath.Join(dir, "device.json")); string(b) != want {
+			t.Errorf("%s/device.json = %q, want %q", dir, b, want)
+		}
 	}
 }
 
@@ -410,7 +441,7 @@ func TestInitAddsExistingVault(t *testing.T) {
 	// This Mac: init with the defaults finds it and adds it.
 	cfg := &vaults.Config{}
 	u, out := testUI("", "", "")
-	v, existing, err := chooseLocation(u, e, cfg, vaults.Vault{}, "")
+	v, existing, err := chooseLocation(u, e, cfg, vaults.Vault{})
 	if err != nil || !existing || v.Path != e.ICloudPath("personal") || v.State != e.StateFor("personal") {
 		t.Fatalf("location: %+v %v %v\n%s", v, existing, err, out)
 	}
@@ -445,15 +476,13 @@ func TestInitArgs(t *testing.T) {
 		{[]string{"test"}, "test", ""},
 		{[]string{"work", "--recipient", "AB12"}, "work", "AB12"},
 		{[]string{"--recipient", "AB12", "--recipient", "CD34", "work"}, "work", "AB12,CD34"},
-		{[]string{"--name", "work"}, "work", ""},
-		{[]string{"--name", "work", "work"}, "work", ""},
 	} {
 		name, recs, err := initArgs(c.args)
 		if err != nil || name != c.name || strings.Join(recs, ",") != c.recs {
 			t.Errorf("%q → %q %q %v", c.args, name, recs, err)
 		}
 	}
-	for _, bad := range [][]string{{"a", "b"}, {"--name", "x", "y"}, {"--bogus"}} {
+	for _, bad := range [][]string{{"a", "b"}, {"--name", "x"}, {"--bogus"}} {
 		if _, _, err := initArgs(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}

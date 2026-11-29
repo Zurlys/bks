@@ -57,8 +57,8 @@ func TestSaveMergesWhenAnotherMacSaved(t *testing.T) {
 	if err := b.Save(ctx, onB); err != nil {
 		t.Fatalf("B's save after A's: %v", err)
 	}
-	if !onB.Merged || titlesOf(onB.Vault) != "from B,from A" {
-		t.Fatalf("B's session after merge: %s (merged %v)", titlesOf(onB.Vault), onB.Merged)
+	if titlesOf(onB.Vault) != "from B,from A" {
+		t.Fatalf("B's session after merge: %s", titlesOf(onB.Vault))
 	}
 	again, err := e.s.UnlockGPG(ctx)
 	if err != nil || len(again.Vault.Entries) != 2 {
@@ -82,7 +82,7 @@ func TestRollbackIsUndone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if titlesOf(got.Vault) != "newer" || !got.Merged {
+	if titlesOf(got.Vault) != "newer" {
 		t.Fatalf("after rollback: %q", titlesOf(got.Vault))
 	}
 	if now, _ := os.ReadFile(e.s.VaultPath); bytes.Equal(now, old) {

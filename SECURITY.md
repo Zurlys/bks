@@ -31,7 +31,7 @@ Only the latest `main` is supported; there are no maintained release branches ye
 
 - One OpenPGP message containing JSON, produced by the real `gpg` (no OpenPGP code in bks). AES-256 (`--cipher-algo`, `--s2k-cipher-algo` and `--s2k-digest-algo SHA512` are all set: GnuPG 2.2 with only `--cipher-algo AES256` produces a file whose passphrase packet fails to decrypt).
 - **Two ways in:** a public-key packet per recipient GPG subkey (pinned exactly, `fpr!`), and a symmetric packet for a random 256-bit unlock secret **U**. U is passed to gpg as 64 hex characters on a file descriptor — never raw bytes (gpg reads one line; raw bytes could be truncated), never in argv or the environment.
-- **Verify before replace:** every save writes a temp file, decrypts it through U and compares, checks one public-key packet per pinned subkey, and only then renames it over the vault (keeping one `.bak`).
+- **Verify before replace:** every save writes a temp file, decrypts it through U and compares, checks one public-key packet per pinned subkey, and only then renames it over the vault (keeping the old one in this Mac's state as `previous.gpg`).
 - `gpg -d vault.gpg` always works for recovery.
 
 ### Unlocking
@@ -44,7 +44,7 @@ Only the latest `main` is supported; there are no maintained release branches ye
 
 - Anyone who can write to your sync folder can build a vault your GPG key opens (only the public key is needed). Each Mac therefore **pins** `sha256(U)` on first use (after asking) and refuses any vault with a different U.
 - Each Mac keeps its **last good copy** and merges it into every unlock: an older file arriving through sync cannot delete entries or roll passwords back (newer `updated` wins; deletions are tombstones).
-- **Rotation** (`bks rotate`, `bks recipients remove`) creates a new U and keeps the old one as `prev_unlock_secret`; another Mac accepts it only if the old U matches its pin, and only after asking. Copies from before a rotation never bring back a removed recipient.
+- **Rotation** (`bks recipients remove`) creates a new U and keeps the old one first in `prev_unlock_secrets` (the last 3); another Mac accepts it only if the old U matches its pin, and only after asking. Copies from before a rotation never bring back a removed recipient.
 
 ### Memory, clipboard and process
 
@@ -52,7 +52,7 @@ Only the latest `main` is supported; there are no maintained release branches ye
 - Core dumps are disabled, `PT_DENY_ATTACH` is set, the umask is `077`, files are `0600` and directories `0700`. `bks` and `bks-mac` run with the hardened runtime (releases and `make` builds alike): macOS ignores `DYLD_*` library injection into them and refuses debuggers. No secret is ever written to a temp file; editing happens in the UI only.
 - **Clipboard:** copies go through the helper with `.currentHostOnly` (no Universal Clipboard) and the `org.nspasteboard.ConcealedType` / `TransientType` markers; the helper verifies the markers and withdraws the copy otherwise. A detached clearer receives only the pasteboard change count (or, without the helper, a SHA-256 on stdin) and clears after 30 s only if nothing else was copied — it never reads the clipboard's contents.
 - `~/.config/bks/vaults.json` says where each vault is and which state directory holds its pin. Pointing an entry at another vault file alone is caught: that state directory's pin reports the file as forged. Someone who can edit the config can also point it at a fresh state directory, which turns the next unlock into a first-use trust question (entries, recipients) instead; so the config needs the same protection as the state directories, as it has: both are private files of your user account.
-- The helper is trusted only as the binary built next to `bks` (or an explicit `BKS_HELPER`), never from `PATH`: it handles U and every copied password.
+- The helper is trusted only as the binary built next to `bks`, never from `PATH` or the environment (`BKS_HELPER` works only in tests): it handles U and every copied password.
 - Screen lock, screensaver, sleep and user switch lock the UI; so does the screen-lock watcher dying, so a killed watcher cannot leave the vault open.
 
 ### Releases
@@ -62,6 +62,8 @@ Only the latest `main` is supported; there are no maintained release branches ye
 - The certificate and the notarization key live in a GitHub environment that serves only `v*` tags and needs the maintainer's approval for every run; each secret reaches only the step that uses it, and the signing keychain is deleted right after signing. The maintainer's GitHub account is therefore part of what you trust, as it is for the source.
 
 ## Known findings and accepted risks
+
+- **Previous unlock secrets.** A vault keeps its last 3 unlock secrets, so a Mac that was away through up to 3 rotations still accepts it (after asking) and keeps its own edits. The cost: a copy encrypted with one of those older secrets, such as one planted by someone removed as a recipient who still has write access to your sync folder, can still have its entries merged, though never its recipients. Hence only 3.
 
 - **Snyk Code, LOW, "Device Authentication Bypass"** on `LAContext.evaluatePolicy` in `macos/bks-mac.swift`. Accepted: that call only chooses which message to show (cancelled, use GPG, unavailable). The secret is released by the Secure Enclave key, whose biometric access control the Secure Enclave enforces itself; a hooked or faked `evaluatePolicy` result yields an unauthenticated context and the key operation fails or asks again.
 - **Trust on first use:** the first unlock on a Mac pins whatever vault it sees (after showing its entry count and recipients). Unlock a new Mac from a vault file you trust.

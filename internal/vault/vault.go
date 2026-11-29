@@ -315,13 +315,13 @@ func after(now, prev time.Time) time.Time {
 	return prev.Add(time.Millisecond).UTC()
 }
 
-// Field returns a named value of the entry: password (default), username,
-// url, notes, title, otp, or a custom field name.
+// Field returns a named value of the entry: password (default), user, url,
+// notes, title, or a custom field name.
 func (e *Entry) Field(name string) (string, bool) {
 	switch strings.ToLower(name) {
-	case "", "password", "pass", "p":
+	case "", "password":
 		return e.Password, true
-	case "username", "user", "u":
+	case "user":
 		return e.Username, true
 	case "url":
 		if len(e.URLs) == 0 {
@@ -332,8 +332,6 @@ func (e *Entry) Field(name string) (string, bool) {
 		return e.Notes, true
 	case "title":
 		return e.Title, true
-	case "otp":
-		return e.OTP, e.OTP != ""
 	}
 	for _, f := range e.Fields {
 		if strings.EqualFold(f.Name, name) {

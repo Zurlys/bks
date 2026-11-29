@@ -6,7 +6,9 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -113,7 +115,6 @@ func (s *Store) mergeCopies(ctx context.Context, sess *Session, ct []byte) bool 
 		sess.conflicts = append(sess.conflicts, p)
 		s.warn("merged the sync-conflict copy %s; it is removed after saving", filepath.Base(p))
 	}
-	sess.Merged = changed
 	return changed || len(sess.conflicts) > 0
 }
 
@@ -174,4 +175,53 @@ func (s *Store) RemoveRecipient(ctx context.Context, sess *Session, which string
 		return vault.Recipient{}, false, err
 	}
 	return removed, touch, nil
+}
+
+// stateFiles are a vault's per-Mac state files, as MoveState moves them.
+var stateFiles = []string{"device.json", "last-good.gpg", "previous.gpg", "gnupg"}
+
+// MoveState moves a vault's per-Mac state from one directory to another
+// (used once, to give the vault from before several vaults existed its own
+// directory). It holds the old directory's lock, stops the old keyring's
+// gpg-agent, never overwrites anything, and moves everything back if any
+// step fails, so the old layout keeps working.
+func MoveState(from, to string) error {
+	for _, name := range stateFiles {
+		if _, err := os.Lstat(filepath.Join(to, name)); err == nil {
+			return fmt.Errorf("%s already holds %s", to, name)
+		}
+	}
+	old := &Store{StateDir: from}
+	unlock, err := old.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	home := filepath.Join(from, "gnupg")
+	_ = exec.Command("gpgconf", "--homedir", home, "--kill", "all").Run()
+	sockets, _ := filepath.Glob(filepath.Join(home, "S.*"))
+	for _, s := range sockets {
+		os.Remove(s) // gpg-agent makes new ones in the new place
+	}
+	if err := os.MkdirAll(to, 0o700); err != nil {
+		return err
+	}
+	var moved []string
+	undo := func(err error) error {
+		for _, name := range moved {
+			_ = os.Rename(filepath.Join(to, name), filepath.Join(from, name))
+		}
+		return err
+	}
+	for _, name := range stateFiles {
+		src := filepath.Join(from, name)
+		if _, err := os.Lstat(src); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err := os.Rename(src, filepath.Join(to, name)); err != nil {
+			return undo(err)
+		}
+		moved = append(moved, name)
+	}
+	return nil
 }

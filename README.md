@@ -26,7 +26,7 @@ A terminal password manager for macOS. Your passwords live in **one GPG-encrypte
 
 - **Two ways in, one file.** The vault is an OpenPGP message that opens with your GPG key *or* with a random 256-bit secret that the Mac's **Secure Enclave** releases only after **Touch ID**.
 - **Locks itself** on screen lock, screensaver, sleep, user switch, idle (5 min) and after 8 h — by restarting the process, so nothing decrypted stays in memory.
-- **Fuzzy search** over titles, usernames, URL hosts, tags and field names: `jane doe corp` finds `jane.doe@corp.example`; accents don't matter; `#work` searches tags. Secrets are never searched.
+- **Fuzzy search** over titles, usernames, URL hosts, tags and custom fields (never secret ones): `jane doe corp` finds `jane.doe@corp.example`; accents don't matter; `#work` searches tags. Secrets are never searched.
 - **One-time codes (TOTP)** shown live with a countdown; copy the current code with `ctrl-o`.
 - **A careful clipboard.** Copies stay on this Mac (no Universal Clipboard), are marked so clipboard-history tools skip them, and are cleared after 30 s — only if nothing else was copied since.
 - **Editing in the UI** with password history, a generator (random characters or EFF diceware words), and delete with confirmation.
@@ -80,22 +80,13 @@ Secrets are never taken as command-line arguments (they would end up in shell hi
 
 The [guide](GUIDE.md) ([on the website](https://zurlys.github.io/bks/guide.html)) covers everything day to day: finding and copying entries, adding and editing them, tags, one-time codes and every keyboard shortcut.
 
-## Keys
-
-| Where | Keys |
-|---|---|
-| List | type to search · `↑↓` move · `enter` copy password · `ctrl-o` copy one-time code · `ctrl-u` copy username · `tab` fields · `ctrl-n` new · `ctrl-e` edit · `ctrl-d` delete · `ctrl-v` other vault · `ctrl-l` lock · `esc` clear / quit |
-| Fields | `↑↓` choose · `enter` copy · `r` reveal for 10 s · `e` edit · `tab`/`esc` back |
-| Edit form | `ctrl-s` save · `tab`/`shift-tab` move · `ctrl-g` generate password · `ctrl-r` show secrets · `esc` cancel |
-| Lock screen | `enter` Touch ID · `g` GPG passphrase · `q` quit |
-
 ## Files
 
 | Path | What | Sync it? |
 |---|---|---|
 | `iCloud Drive/bks/<name>/vault.gpg` (chosen at `bks init`; `bks vault list` shows where each vault is) | a vault | yes: in iCloud Drive it reaches your other Macs |
 | `~/.config/bks/vaults.json` | which vaults this Mac knows, the default | no |
-| `~/.local/state/bks/` (one folder per vault) | this Mac only: Touch ID key blob, the vault's pinned fingerprint, last good copy, a public-key-only GnuPG home | **never** |
+| `~/.local/state/bks/v/<name>/` | this Mac only: Touch ID key blob, the vault's pinned fingerprint, last good copy, the vault before this Mac's last save (`previous.gpg`), a public-key-only GnuPG home | **never** |
 
 ## Backups and recovery
 
@@ -104,7 +95,7 @@ Keep these **offline** (not on the Mac, not in iCloud):
 1. An export of your GPG secret key — `gpg --armor --export-secret-keys <fingerprint>`.
 2. Its passphrase, written down and stored apart from that export.
 3. The key's revocation certificate.
-4. Copies of `vault.gpg` (it is encrypted; normal backups are fine).
+4. Copies of `vault.gpg` (it is encrypted; normal backups are fine). iCloud Drive keeps it on your other Macs, but that is sync, not history.
 
 Touch ID is tied to one Mac's Secure Enclave, so it is **not** a backup. With 1 and 2 you can always recover, even without bks:
 
@@ -115,6 +106,21 @@ gpg -d vault.gpg | jq .
 With GnuPG 2.5, `gpg -d` first asks for "the passphrase for decryption": that is the vault's Touch ID secret, which you don't know. Type anything there; gpg then asks for your key's passphrase. (bks itself never shows that prompt.)
 
 To add a second way in (a backup key, a YubiKey): `bks recipients add <fingerprint>`.
+
+### When something goes wrong
+
+| What happened | What to do |
+|---|---|
+| **A new Mac** | Install GnuPG (GPG Suite) and bks, import your key backup (`gpg --import secret-key.asc`), and wait until iCloud Drive shows `bks/<name>/vault.gpg`. Run `bks init <name>`, pick iCloud Drive and answer yes to *Add it to this Mac?*: bks unlocks it once with your GPG key, asks you to trust it, and offers Touch ID. |
+| **A lost or broken Mac** | The vault is in iCloud Drive: your other Macs keep working, and a new Mac is set up as above. If the key's passphrase may have been seen, make a new key, `bks recipients add <new key>`, then `bks recipients remove <old key>`. |
+| **Touch ID stopped working** (fingerprints changed) | bks asks for the GPG passphrase instead. Afterwards: `bks touchid enroll`. |
+| **You forgot the GPG passphrase** | While Touch ID still works: make a new key, `bks recipients add <new key>` (Touch ID unlocks), then `bks recipients remove <old key>`. Without Touch ID and the passphrase the vault cannot be opened: that is the point. bks asks for the passphrase every 30 days so this does not happen. |
+| **Your key expired** | bks says so when it starts and prints two `gpg --quick-set-expire` commands. Run them, start bks again. |
+| **bks says the vault is "forged"** | Its unlock secret is not the one this Mac trusts. Don't use it unless you know the file is yours. If it is (the secret was changed on another Mac more than three times while this Mac was away), delete the `device.json` the message names, unlock with GPG and confirm, then `bks touchid enroll`. |
+| **The vault file was deleted** | bks opens this Mac's last good copy, read-only. Put it back: `cp ~/.local/state/bks/v/<name>/last-good.gpg "<vault path>"` (`bks vault list` shows the path). |
+| **You need an older version** (undo a change) | Copy an older file out of the way, e.g. this Mac's `~/.local/state/bks/v/<name>/previous.gpg` or a backup, and open the copy: `bks -v /path/to/copy.gpg`. It asks to trust it, shows the old entries, and leaves your vault alone. |
+| **The vault cannot be read** (offline, not downloaded) | bks opens the last good copy read-only and says so. Go online, or open the folder in Finder so iCloud downloads it. |
+| **bks is gone** | `gpg -d vault.gpg \| jq .` with your key shows everything. |
 
 ## Limitations
 

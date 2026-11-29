@@ -241,7 +241,7 @@ All other keys type into the field: `ctrl-u` and `ctrl-o` edit text here instead
 |---|---|
 | `bks` | open the UI |
 | `bks get <search>` | print the password of the one matching entry |
-| `bks get -f user <search>` | print another field: `user`, `url`, `notes`, `title`, `otp` or a custom field's name |
+| `bks get -f user <search>` | print another field: `user`, `url`, `notes`, `title` or a custom field's name |
 | `bks otp <search>` | print the current one-time code |
 | `bks ls [<search>]` | list entries (no secrets) |
 | `bks add …` | add an entry ([options](#from-the-command-line)) |
@@ -252,7 +252,6 @@ All other keys type into the field: `ctrl-u` and `ctrl-o` edit text here instead
 | `bks recipients` | who can open the vault |
 | `bks recipients add <key>` | let another GPG key open it, e.g. a backup key |
 | `bks recipients remove <key or name>` | stop a key from opening it (also replaces the vault's Touch ID secret; other Macs confirm once) |
-| `bks rotate` | replace the vault's Touch ID secret |
 | `bks version` | the version you are running |
 
 `get` and `otp` refuse to guess: if your search matches several entries and none has exactly that title, they list the matches and exit with status 2. Use more words, or the exact title.
@@ -264,4 +263,4 @@ export GITHUB_TOKEN="$(bks get -f token github)"
 mycli login --code "$(bks otp myservice)"   # hand a code straight to a command
 ```
 
-Environment variables: `BKS_VAULT` (a vault name or path, like `-v`), `BKS_CONFIG` (the list of vaults, default `~/.config/bks/vaults.json`), `BKS_STATE_DIR` (this Mac's state; only together with `BKS_VAULT=<path>`) and `BKS_UNLOCK=gpg` (skip Touch ID).
+Environment variable: `BKS_VAULT`, a vault name or path, like `-v`.

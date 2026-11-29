@@ -23,7 +23,7 @@ import (
 )
 
 var (
-	ErrNoVault    = errors.New("no vault yet: run 'bks init --recipient <fingerprint>'")
+	ErrNoVault    = errors.New("no vault yet: create one with bks init")
 	ErrExists     = errors.New("a vault already exists")
 	ErrNotTrusted = errors.New("vault not trusted on this Mac")
 	ErrForged     = errors.New("the vault's unlock secret does not match the one pinned on this Mac: " +
@@ -79,8 +79,6 @@ type Session struct {
 	// ReadOnly: the vault file could not be read, so this is this Mac's last
 	// good copy. It cannot be saved.
 	ReadOnly bool
-	// Merged: the last unlock or save merged in changes from another copy.
-	Merged bool
 
 	hash      [32]byte // sha256 of vault.gpg as unlocked or last saved
 	isNew     bool     // not yet written
@@ -410,7 +408,8 @@ func (s *Store) lastsLonger(ctx context.Context, a, b gpg.Key) bool {
 }
 
 // Save encrypts the vault to all recipients and to U, verifies the new file
-// through both checks, keeps the previous file as .bak and atomically
+// through both checks, keeps the previous file in this Mac's state
+// (previous.gpg, one step back: open it by path to undo) and atomically
 // replaces the vault. If another Mac saved since unlock, its changes are
 // merged in first (sess.Vault is updated in place).
 func (s *Store) Save(ctx context.Context, sess *Session) error {
@@ -442,7 +441,6 @@ func (s *Store) Save(ctx context.Context, sess *Session) error {
 		}
 		merged, _ := vault.Merge(v, other, union)
 		*v = *merged
-		sess.Merged = true
 	}
 	pt, err := v.Marshal()
 	if err != nil {
@@ -479,7 +477,10 @@ func (s *Store) Save(ctx context.Context, sess *Session) error {
 		return fmt.Errorf("new vault file failed verification, vault left unchanged: %w", err)
 	}
 	if cur != nil {
-		if err := writeFileAtomic(s.VaultPath+".bak", cur); err != nil {
+		if err := os.MkdirAll(s.StateDir, 0o700); err != nil {
+			return err
+		}
+		if err := writeFileAtomic(filepath.Join(s.StateDir, "previous.gpg"), cur); err != nil {
 			return err
 		}
 	}

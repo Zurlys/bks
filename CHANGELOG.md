@@ -4,6 +4,34 @@ All notable changes to bks. The format follows [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+**One way:** the first time this version saves a vault, it writes vault format 2. Alpha versions cannot open format 2 (they say "unsupported vault format 2"), so update bks on every Mac that opens the vault. This version still reads every earlier vault.
+
+### Added
+
+- A recovery table in the README: a new Mac, a lost Mac, changed fingerprints, a forgotten passphrase, an expired key, a "forged" vault, a deleted vault, an older version, an unreadable vault, no bks at all.
+- Passphrase drill: after 30 days of Touch ID unlocks, the UI asks for the GPG passphrase once, so it is still remembered when Touch ID cannot help; if that fails it falls back to Touch ID.
+- Expiring and expired GPG keys are reported when bks starts, with the exact `gpg --quick-set-expire` commands.
+- In the UI, save errors stay on screen until the next key, and warnings raised by a save (e.g. an expiring key) are shown.
+
+### Fixed
+
+- An expired key no longer makes the vault unsaveable for good: every unlock takes the key from your keyring when it lasts longer there, so extending it and starting bks again is enough.
+- A Mac whose clock is behind no longer loses its own edits or deletions when vaults are merged.
+- A Mac that missed several unlock-secret changes (rotations) while away accepts the vault after asking, instead of calling it forged; "forged" now says how to re-trust a file that is really yours.
+- Vaults stay readable by GnuPG 2.2 (GPG Suite): keys bks creates no longer advertise AEAD, which made GnuPG 2.3+ write OCB packets. For other such keys bks prints the one-time `setpref` fix and takes the changed key at the next unlock.
+
+### Changed
+
+- Vault format 2: the last 3 unlock secrets are kept (was 1); the synced settings are gone, as nothing could change them (idle lock 5 min, 8 h at most, clipboard 30 s).
+- The copy of the vault before the last save is kept in this Mac's state (`previous.gpg`) instead of a `.bak` next to the vault; an existing `.bak` can be deleted.
+- A vault from before several vaults existed gets its own state directory like every other (moved once, automatically).
+- An older bks version can no longer drop data: any new field bumps the format, and the older bks refuses with "upgrade bks".
+
+### Removed
+
+- `bks rotate` (`bks recipients remove` already changes the unlock secret), `BKS_UNLOCK` (the Touch ID dialog's "Use GPG passphrase" does it), `BKS_CONFIG`, `BKS_STATE_DIR`, and `BKS_HELPER` outside tests.
+- Duplicate spellings: `init --name` (use `bks init <name>`), `-vault`, `bks vaults`, `bks list`, `bks vault ls|mv|rm`, the field names `pass`, `p`, `u`, `username` (use `user`), and `get -f otp` (use `bks otp`).
+
 ## [0.1.0-alpha.3] - 2026-11-28
 
 Several vaults, iCloud Drive by default, and a vault picker. Your existing vault becomes `personal` and stays where it is until you move it (`bks` offers to).

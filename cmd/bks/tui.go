@@ -54,7 +54,7 @@ func cmdTUI(ctx context.Context, sel string) error {
 	if err != nil {
 		return err
 	}
-	v, err := cfg.Resolve(e, sel, os.Getenv("BKS_STATE_DIR"))
+	v, err := cfg.Resolve(e, sel)
 	if errors.Is(err, vaults.ErrChoose) {
 		v, err = pickVault(os.Stdout, readKey, e, cfg, from)
 	}
@@ -186,7 +186,7 @@ func cmdTUI(ctx context.Context, sel string) error {
 	// starts over at the picker, which then preselects another vault.
 	env := withEnv(withEnv(os.Environ(), "BKS_VAULT", v.Path), lockedEnv, res.Reason)
 	if res.Switch {
-		env = withEnv(withoutEnv(withoutEnv(os.Environ(), "BKS_VAULT"), "BKS_STATE_DIR"), switchEnv, v.Name)
+		env = withEnv(withoutEnv(os.Environ(), "BKS_VAULT"), switchEnv, v.Name)
 	}
 	return syscall.Exec(exe, []string{exe}, env)
 }

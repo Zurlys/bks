@@ -37,7 +37,7 @@ func TestLoadEmpty(t *testing.T) {
 	if _, err := os.Stat(e.Config); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("an empty config must not be written")
 	}
-	if _, err := c.Resolve(e, "", ""); !errors.Is(err, ErrNone) {
+	if _, err := c.Resolve(e, ""); !errors.Is(err, ErrNone) {
 		t.Fatalf("resolve = %v, want ErrNone", err)
 	}
 }
@@ -142,51 +142,42 @@ func TestResolve(t *testing.T) {
 	w := Vault{Name: "work", Path: e.LocalPath("work"), State: e.StateFor("work")}
 	_ = c.Add(p)
 
-	if v, err := c.Resolve(e, "", ""); err != nil || v != p {
+	if v, err := c.Resolve(e, ""); err != nil || v != p {
 		t.Fatalf("only vault: %+v, %v", v, err)
 	}
 	_ = c.Add(w)
-	if _, err := c.Resolve(e, "", ""); !errors.Is(err, ErrChoose) {
+	if _, err := c.Resolve(e, ""); !errors.Is(err, ErrChoose) {
 		t.Fatalf("two vaults, no choice: %v", err)
 	}
-	if v, err := c.Resolve(e, "work", ""); err != nil || v != w {
+	if v, err := c.Resolve(e, "work"); err != nil || v != w {
 		t.Fatalf("by name: %+v, %v", v, err)
 	}
-	if _, err := c.Resolve(e, "nope", ""); err == nil {
+	if _, err := c.Resolve(e, "nope"); err == nil {
 		t.Fatal("unknown name resolved")
 	}
 	// a listed vault by path keeps its name and state
-	if v, err := c.Resolve(e, w.Path, ""); err != nil || v != w {
+	if v, err := c.Resolve(e, w.Path); err != nil || v != w {
 		t.Fatalf("listed path: %+v, %v", v, err)
 	}
 	// "~/…" expands
-	if v, err := c.Resolve(e, "~/.local/share/bks/work/vault.gpg", ""); err != nil || v != w {
+	if v, err := c.Resolve(e, "~/.local/share/bks/work/vault.gpg"); err != nil || v != w {
 		t.Fatalf("~ path: %+v, %v", v, err)
 	}
 	// an unlisted path gets its own state directory, never another vault's
 	other := filepath.Join(e.Home, "elsewhere", "vault.gpg")
-	v, err := c.Resolve(e, other, "")
+	v, err := c.Resolve(e, other)
 	if err != nil || v.Name != "" || v.Path != other {
 		t.Fatalf("unlisted path: %+v, %v", v, err)
 	}
 	if v.State == p.State || v.State == w.State || v.State == e.LegacyState() || !strings.HasPrefix(v.State, e.LegacyState()) {
 		t.Fatalf("unlisted path state %s", v.State)
 	}
-	if v2, _ := c.Resolve(e, other, ""); v2.State != v.State {
+	if v2, _ := c.Resolve(e, other); v2.State != v.State {
 		t.Fatal("the derived state directory is not stable")
 	}
-	// the legacy path, unlisted, keeps the legacy state
-	if v, _ := c.Resolve(e, e.LegacyVault(), ""); v.State != e.LegacyState() {
+	// an unlisted path, even the old default, never gets a listed vault's state
+	if v, _ := c.Resolve(e, e.LegacyVault()); v.State == e.LegacyState() || v.State == p.State {
 		t.Fatalf("legacy path state %s", v.State)
-	}
-	// BKS_STATE_DIR only together with a path
-	if v, err := c.Resolve(e, other, "/tmp/st"); err != nil || v.State != "/tmp/st" {
-		t.Fatalf("state override with a path: %+v, %v", v, err)
-	}
-	for _, sel := range []string{"", "work"} {
-		if _, err := c.Resolve(e, sel, "/tmp/st"); err == nil {
-			t.Fatalf("state override accepted without a path (sel %q)", sel)
-		}
 	}
 }
 

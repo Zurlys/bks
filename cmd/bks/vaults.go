@@ -33,7 +33,7 @@ func takeVaultFlag(args []string) ([]string, string, error) {
 		var val string
 		n := 0
 		switch {
-		case a == "-v" || a == "--vault" || a == "-vault":
+		case a == "-v" || a == "--vault":
 			if i+1 >= len(args) || args[i+1] == "" {
 				return nil, "", fmt.Errorf("%s needs a vault name or path", a)
 			}
@@ -55,7 +55,39 @@ func loadConfig() (vaults.Env, *vaults.Config, error) {
 		return e, nil, err
 	}
 	cfg, err := vaults.Load(e)
-	return e, cfg, err
+	if err != nil {
+		return e, nil, err
+	}
+	migrateLegacyState(e, cfg)
+	return e, cfg, nil
+}
+
+// migrateLegacyState gives the vault from before several vaults existed
+// its own state directory, like every other vault. If anything fails, the
+// old layout keeps working and the next run tries again.
+func migrateLegacyState(e vaults.Env, cfg *vaults.Config) {
+	for i := range cfg.Vaults {
+		v := &cfg.Vaults[i]
+		if v.State != e.LegacyState() {
+			continue
+		}
+		to := e.StateFor(v.Name)
+		if err := store.MoveState(v.State, to); err != nil {
+			fmt.Fprintf(os.Stderr, "bks: warning: could not move this Mac's state for %q to %s: %v\n", v.Name, e.Display(to), err)
+			continue
+		}
+		v.State = to
+		if err := cfg.Save(e); err != nil {
+			fmt.Fprintf(os.Stderr, "bks: warning: could not save the list of vaults: %v\n", err)
+			if err := store.MoveState(to, e.LegacyState()); err == nil {
+				v.State = e.LegacyState()
+			} else {
+				fmt.Fprintf(os.Stderr, "bks: warning: this Mac's state for %q is now in %s; the list of vaults still points to %s\n",
+					v.Name, e.Display(to), e.Display(e.LegacyState()))
+			}
+			continue
+		}
+	}
 }
 
 // openStore is the vault a command line works on: sel (-v or $BKS_VAULT),
@@ -66,7 +98,7 @@ func openStore(sel string) (*store.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	v, err := cfg.Resolve(e, sel, os.Getenv("BKS_STATE_DIR"))
+	v, err := cfg.Resolve(e, sel)
 	if errors.Is(err, vaults.ErrChoose) {
 		d := cfg.Find(cfg.Default)
 		if d == nil {
@@ -92,38 +124,30 @@ func newStore(v vaults.Vault) (*store.Store, error) {
 
 // stateFor picks a new vault's state directory and refuses one that still
 // holds an earlier vault's pin (it would call the new vault forged).
-func stateFor(e vaults.Env, v vaults.Vault, override string) (string, error) {
+func stateFor(e vaults.Env, v vaults.Vault) (string, error) {
 	st := e.StateFor(v.Name)
-	switch {
-	case override != "":
-		return override, nil
-	case v.Path == e.LegacyVault():
-		st = e.LegacyState()
-	}
 	if _, err := os.Stat(filepath.Join(st, "device.json")); err == nil {
 		return "", fmt.Errorf("the state directory %s belongs to an earlier vault; remove it, or choose another name", st)
 	}
 	return st, nil
 }
 
-// initArgs parses "bks init [<name>] [--name <name>] [--recipient <key>]...".
+// initArgs parses "bks init [<name>] [--recipient <key>]...".
 func initArgs(args []string) (name string, recipients []string, err error) {
 	fs := flags("init")
 	var rs multi
 	fs.Var(&rs, "recipient", "GPG key (fingerprint or key ID) that can open the vault; repeatable")
-	fs.StringVar(&name, "name", "", "name of the new vault")
 	if err := fs.Parse(args); err != nil {
 		return "", nil, err
 	}
 	if fs.NArg() > 0 { // a name first, flags after it
-		pos := fs.Arg(0)
+		name = fs.Arg(0)
 		if err := fs.Parse(fs.Args()[1:]); err != nil {
 			return "", nil, err
 		}
-		if fs.NArg() > 0 || (name != "" && name != pos) {
+		if fs.NArg() > 0 {
 			return "", nil, errors.New("usage: bks init [<name>] [--recipient <key>, repeatable]")
 		}
-		name = pos
 	}
 	return name, rs, nil
 }
@@ -141,12 +165,10 @@ func cmdInit(ctx context.Context, sel string, args []string) error {
 		return err
 	}
 	want := vaults.Vault{Name: name}
-	override := ""
 	if sel != "" && vaults.IsPath(sel) {
 		if want.Path, err = e.Expand(sel); err != nil {
 			return err
 		}
-		override = os.Getenv("BKS_STATE_DIR")
 	} else if sel != "" && want.Name == "" {
 		want.Name = sel
 	}
@@ -168,7 +190,7 @@ func cmdInit(ctx context.Context, sel string, args []string) error {
 			return err
 		}
 		defer done()
-		v, existing, err := chooseLocation(u, e, cfg, want, override)
+		v, existing, err := chooseLocation(u, e, cfg, want)
 		if err != nil {
 			return err
 		}
@@ -188,7 +210,7 @@ func cmdInit(ctx context.Context, sel string, args []string) error {
 
 	if want.Name == "" {
 		if len(cfg.Vaults) > 0 {
-			return errors.New("name the new vault: bks init --name <name> --recipient …")
+			return errors.New("name the new vault: bks init <name> --recipient …")
 		}
 		want.Name = "personal"
 	}
@@ -198,7 +220,7 @@ func cmdInit(ctx context.Context, sel string, args []string) error {
 			want.Path = e.ICloudPath(want.Name)
 		}
 	}
-	if want.State, err = stateFor(e, want, override); err != nil {
+	if want.State, err = stateFor(e, want); err != nil {
 		return err
 	}
 	s, err := newStore(want)
@@ -235,7 +257,7 @@ func remember(out io.Writer, e vaults.Env, cfg *vaults.Config, v vaults.Vault) e
 
 // chooseLocation asks for a new vault's name and place. existing: a vault
 // file is already there (another Mac's, synced) and should be added.
-func chooseLocation(u *ui, e vaults.Env, cfg *vaults.Config, v vaults.Vault, override string) (vaults.Vault, bool, error) {
+func chooseLocation(u *ui, e vaults.Env, cfg *vaults.Config, v vaults.Vault) (vaults.Vault, bool, error) {
 	for v.Name == "" {
 		def, prompt := "", "Name for the new vault (e.g. work): "
 		if len(cfg.Vaults) == 0 {
@@ -289,18 +311,11 @@ func chooseLocation(u *ui, e vaults.Env, cfg *vaults.Config, v vaults.Vault, ove
 		u.say("\nIf this vault already exists on another Mac, stop here (Ctrl-C) and wait until iCloud Drive shows %s; then run bks init again to add it.\n", e.Display(v.Path))
 	}
 	if !existing {
-		st, err := stateFor(e, v, override)
+		st, err := stateFor(e, v)
 		v.State = st
 		return v, false, err
 	}
-	switch {
-	case override != "":
-		v.State = override
-	case v.Path == e.LegacyVault():
-		v.State = e.LegacyState()
-	default:
-		v.State = e.StateFor(v.Name)
-	}
+	v.State = e.StateFor(v.Name)
 	return v, true, nil
 }
 
@@ -427,7 +442,7 @@ func cmdVault(ctx context.Context, args []string) error {
 		return nil, fmt.Errorf("no vault named %q (bks vault list)", name)
 	}
 	switch sub {
-	case "list", "ls":
+	case "list":
 		printVaults(os.Stdout, e, cfg)
 		return nil
 	case "add":
@@ -449,9 +464,6 @@ func cmdVault(ctx context.Context, args []string) error {
 			return err
 		}
 		v.State = e.StateFor(v.Name)
-		if p == e.LegacyVault() {
-			v.State = e.LegacyState()
-		}
 		if err := cfg.Add(v); err != nil {
 			return err
 		}
@@ -460,7 +472,7 @@ func cmdVault(ctx context.Context, args []string) error {
 		}
 		fmt.Printf("Added the vault %q at %s. Its first unlock on this Mac asks you to trust (pin) it.\n", v.Name, e.Display(p))
 		return nil
-	case "move", "mv":
+	case "move":
 		if len(args) != 1 && len(args) != 2 {
 			return errors.New("usage: bks vault move <name> [<path>]   (default: iCloud Drive/bks/<name>/vault.gpg)")
 		}
@@ -498,7 +510,7 @@ func cmdVault(ctx context.Context, args []string) error {
 		}
 		cfg.Default = args[0]
 		return cfg.Save(e)
-	case "remove", "rm":
+	case "remove":
 		if err := need(1, "remove <name>"); err != nil {
 			return err
 		}
@@ -579,8 +591,7 @@ func moveVault(out io.Writer, e vaults.Env, cfg *vaults.Config, name, dest strin
 	if err != nil {
 		fmt.Fprintf(out, "Could not rename the old copy %s (%v): delete it once the new location works.\n", e.Display(old), err)
 	} else {
-		fmt.Fprintf(out, "The old copy is now %s; delete it (and %s, if there) once the new location works:\n  rm -f %q %q\n",
-			e.Display(aside), e.Display(old+".bak"), aside, old+".bak")
+		fmt.Fprintf(out, "The old copy is now %s; delete it once the new location works:\n  rm %q\n", e.Display(aside), aside)
 	}
 	fmt.Fprintf(out, "To move it back: bks vault move %s %q\n", name, old)
 	return *v, nil

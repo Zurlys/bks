@@ -93,7 +93,7 @@ func scoreEntry(e *vault.Entry, tokens []string) (int, bool) {
 		add(f.Name)
 		// Non-secret values are things like a username, email or server
 		// that 1Password keeps in fields for non-login items. Secret values
-		// are never searched; long or multi-line text would match almost
+		// are not searched; long or multi-line text would match almost
 		// any query as a subsequence, so it is left out too.
 		if !f.Secret && len([]rune(f.Value)) <= maxFieldValue && !strings.ContainsAny(f.Value, "\r\n") {
 			add(f.Value)

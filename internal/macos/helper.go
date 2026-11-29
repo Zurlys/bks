@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"testing"
 )
 
 // HelperName is the Swift helper binary, built next to bks.
@@ -29,12 +30,14 @@ var (
 // Helper runs bks-mac.
 type Helper struct{ Path string }
 
-// FindHelper uses $BKS_HELPER, else the bks-mac built next to the
+// FindHelper uses the bks-mac built next to the
 // (symlink-resolved) bks executable. It never searches PATH: the helper is
 // handed the unlock secret and every copied password, so only the sibling
 // binary from the same build is trusted.
 func FindHelper() (Helper, error) {
-	if p := os.Getenv("BKS_HELPER"); p != "" { // explicit: no other lookups
+	// $BKS_HELPER only in tests: in bks itself it would let whoever sets the
+	// environment hand the unlock secret to a program of their choice.
+	if p := os.Getenv("BKS_HELPER"); p != "" && testing.Testing() { // explicit: no other lookups
 		if st, err := os.Stat(p); err != nil || !st.Mode().IsRegular() {
 			return Helper{}, fmt.Errorf("%w at BKS_HELPER=%s", ErrHelperMissing, p)
 		}

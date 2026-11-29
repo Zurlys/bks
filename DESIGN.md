@@ -12,7 +12,7 @@ bks-mac   Swift, ~250 lines    Secure Enclave seal/unseal (Touch ID), screen-loc
 gpg       GnuPG 2.2+           all OpenPGP encryption and decryption
 ```
 
-`bks` runs `bks-mac` as a child process and trusts only the copy built next to itself (or `$BKS_HELPER`). Without the helper, bks still works through GPG; it then says plainly that screen locks go undetected and copies reach other devices.
+`bks` runs `bks-mac` as a child process and trusts only the copy built next to itself (tests can point `$BKS_HELPER` elsewhere; bks itself ignores it). Without the helper, bks still works through GPG; it then says plainly that screen locks go undetected and copies reach other devices.
 
 | Package | Role |
 |---|---|
@@ -33,13 +33,13 @@ gpg       GnuPG 2.2+           all OpenPGP encryption and decryption
 | Path | What | Synced? |
 |---|---|---|
 | `<folder>/vault.gpg`, default `iCloud Drive/bks/<name>/vault.gpg` | a vault | yes (a real path, not a symlink: saves rename over it) |
-| `vault.gpg.bak` | the previous vault, kept on every save | with the vault |
-| `~/.config/bks/vaults.json` (`$BKS_CONFIG`) | the vaults this Mac knows: name, path, state directory, default, last used, "don't remind" | **never** |
+| `~/.config/bks/vaults.json` | the vaults this Mac knows: name, path, state directory, default, last used, "don't remind" | **never** |
 | `<state>/device.json` | this Mac's pin of the vault's unlock secret, Touch ID key blob and sealed secret | **never** |
 | `<state>/last-good.gpg` | this Mac's last opened or saved copy of that vault | **never** |
+| `<state>/previous.gpg` | the vault as it was before this Mac's last save (open a copy of it by path to undo) | **never** |
 | `<state>/gnupg/` | bks's own GnuPG home for that vault: recipients' public keys only | **never** (rebuilt from the vault) |
 
-Each vault has its own state directory: `~/.local/state/bks` for the vault that predates multi-vault support, `~/.local/state/bks/v/<name>` for later ones, and one derived from the path for a vault opened by path that the config does not list. A shared one would make each vault's pin reject the other. Vault names are 1–16 lowercase letters, digits and hyphens: short enough for gpg-agent's socket paths, and never containing the space, dot or brackets of a sync tool's conflict-copy name.
+Each vault has its own state directory: `~/.local/state/bks/v/<name>`, or one derived from the path for a file opened by path that the config does not list (an old copy, say). A vault from before several vaults existed had its state in `~/.local/state/bks` itself; bks moves it once. A shared one would make each vault's pin reject the other. Vault names are 1–16 lowercase letters, digits and hyphens: short enough for gpg-agent's socket paths, and never containing the space, dot or brackets of a sync tool's conflict-copy name.
 
 There is no configuration file: settings and recipients live inside the encrypted vault, so they sync with it.
 
@@ -56,21 +56,20 @@ vault.gpg = OpenPGP message (AES-256) containing JSON
 - **Two GnuPG homes, never mixed.** Encryption and every unlock with U run in bks's own home, which holds public keys only — gpg there cannot offer U to a secret key or a smartcard. Your own home (`~/.gnupg`) is used only to decrypt with your key, through normal pinentry.
 - **Recipients are pinned to exact subkeys** (`--recipient <subkey-fingerprint>!`), with their armored public keys stored in the vault and imported into bks's home on each Mac. Adding a subkey to a key later never silently changes who can open the vault.
 - **Encryption flags:** `--encrypt --symmetric --cipher-algo AES256 --s2k-cipher-algo AES256 --s2k-digest-algo SHA512 --no-symkey-cache --trust-model always --pinentry-mode loopback --passphrase-fd 3`. All three algorithm flags are required: on GnuPG 2.2, `--cipher-algo AES256` alone produces a file whose symmetric packet fails ("Bad session key").
-- **Verify before replace:** each save writes a temp file in the vault's directory, fsyncs it, decrypts it with U and compares, checks one public-key packet per pinned subkey, copies the old vault to `.bak`, then renames.
-- **Expiry:** a pinned subkey that expires within 30 days produces a warning; an expired one stops saves with an explanation.
+- **Verify before replace:** each save writes a temp file in the vault's directory, fsyncs it, decrypts it with U and compares, checks one public-key packet per pinned subkey, copies the old vault to this Mac's `previous.gpg`, then renames.
+- **Expiry:** at every unlock bks re-imports the recipients' keys and takes a key from your keyring when it lasts longer there, so extending a key (`gpg --quick-set-expire`) and unlocking again is all it takes. A key expiring within 30 days is reported at unlock; an expired one stops saves with the exact commands.
+- **OCB:** GnuPG 2.3+ writes OCB (AEAD) packets, which GnuPG 2.2 cannot read, when every recipient key advertises AEAD; no gpg option overrides that. Keys bks creates leave AEAD out of their preferences; for another key bks prints the `setpref` line that removes it, then takes the changed key at the next unlock.
 
 ### JSON
 
 ```json
 {
-  "format": 1,
+  "format": 2,
   "unlock_secret": "<base64, 32 bytes>",
-  "prev_unlock_secret": "<base64, only after a rotation>",
+  "prev_unlock_secrets": ["<base64>", "… the last 3, newest first, only after rotations"],
   "recipients": [
     { "label": "Jane Doe <jane@example.com>", "subkey": "<40-hex subkey fingerprint>", "pubkey": "-----BEGIN PGP PUBLIC KEY BLOCK-----…" }
   ],
-  "settings": { "idle_lock": "5m", "max_unlocked": "8h", "clipboard_clear": "30s" },
-  "settings_updated": "2026-11-27T10:00:00Z",
   "entries": [{
     "id": "01JDX3…",
     "title": "GitLab (work)",
@@ -95,7 +94,7 @@ IDs are ULIDs. `history` keeps the five most recent previous passwords. `source`
 
 | Event | What happens |
 |---|---|
-| `bks` starts | Touch ID (`bks-mac unseal` → U → decrypt in bks's home). Cancel cancels; "Use GPG passphrase" or an unavailable Touch ID falls back to GPG through pinentry, after which gpg-agent's cached passphrase for that key is cleared. `BKS_UNLOCK=gpg` skips Touch ID. |
+| `bks` starts | Touch ID (`bks-mac unseal` → U → decrypt in bks's home). Cancel cancels; "Use GPG passphrase" or an unavailable Touch ID falls back to GPG through pinentry, after which gpg-agent's cached passphrase for that key is cleared. Every 30 days of Touch ID unlocks, the UI asks for the GPG passphrase once (falling back to Touch ID if that fails). |
 | Screen lock, screensaver, sleep, display sleep, user switch | `bks-mac watch` reports it and the UI locks |
 | The watcher dies | the UI locks |
 | Wall clock jumps > 30 s between ticks | the UI locks (the Mac slept) |
@@ -112,8 +111,9 @@ Unlocking happens before the full-screen UI starts; warnings from it (for exampl
 - **Conflict copies** next to the vault (iCloud `vault 2.gpg`, Syncthing `vault.sync-conflict-….gpg`, Dropbox `vault (… conflicted copy …).gpg`) are merged on unlock and removed after the save. Files that do not open with U are left alone with a warning.
 - **Saving after another Mac saved** merges the newer file in first, then saves.
 - **Unreadable vault** (offline, evicted by iCloud): this Mac's last good copy opens read-only.
-- **Merge rules:** per entry the newer `updated` wins; a tombstone removes an entry unless it was edited after the deletion; newer `settings_updated` wins; recipients are united — but only from copies with the current U.
-- **Rotation** (`bks rotate`, `bks recipients remove`): a new U is generated and the old one kept as `prev_unlock_secret`. Another Mac accepts the new U only if the old one matches its pin, and only after asking; it then turns off its Touch ID enrolment for the old secret. The rotating Mac re-enrols Touch ID itself. Copies from before a rotation can never bring back a removed recipient.
+- **Merge rules:** per entry the newer `updated` wins (an edit or deletion is always stamped after what it replaces, so a Mac whose clock is behind still wins with its newer change); a tombstone removes an entry unless it was edited after the deletion; recipients are united — but only from copies with the current U.
+- **Format rule:** any new field bumps `format`. An older bks then refuses the vault ("upgrade bks") instead of saving it without the fields it does not know. Format 2 (beta) replaced the single `prev_unlock_secret` with a list and dropped the synced settings, which nothing could change: the timings are fixed (idle lock 5 min, at most 8 h unlocked, clipboard 30 s).
+- **Rotation** (`bks recipients remove`): a new U is generated and the old one kept first in `prev_unlock_secrets` (the last 3). Another Mac accepts the new U only if the old one matches its pin, and only after asking; it then turns off its Touch ID enrolment for the old secret. The rotating Mac re-enrols Touch ID itself. Copies from before a rotation can never bring back a removed recipient.
 
 ## Touch ID
 
@@ -125,7 +125,7 @@ Unlocking happens before the full-screen UI starts; warnings from it (for exampl
 
 ## Search
 
-Per entry, the searched text is the title, username, URL hosts, tags and custom field names — never passwords, OTP secrets, notes or field values. Text is lowercased and stripped of diacritics. Every whitespace-separated query token must match one field as a subsequence (fzf v1 scoring: word-start and consecutive-character bonuses, gap penalties); `#tag` tokens match tags only. Examples: `jane.doe@example` finds `jane.doe@corp.example`; `petraitė` and `petraite` give the same results.
+Per entry, the searched text is the title, username, URL hosts, tags, custom field names and the short one-line values of non-secret custom fields — never passwords, OTP secrets, notes or secret fields. Text is lowercased and stripped of diacritics. Every whitespace-separated query token must match one field as a subsequence (fzf v1 scoring: word-start and consecutive-character bonuses, gap penalties); `#tag` tokens match tags only. Examples: `jane.doe@example` finds `jane.doe@corp.example`; `petraitė` and `petraite` give the same results.
 
 ## YubiKeys and backup keys
 

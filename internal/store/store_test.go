@@ -89,8 +89,11 @@ func TestInitUnlockSave(t *testing.T) {
 			t.Fatalf("%s: entries %+v", name, got.Vault.Entries)
 		}
 	}
-	if _, err := os.Stat(e.s.VaultPath + ".bak"); err != nil {
-		t.Fatalf("no .bak after second save: %v", err)
+	if _, err := os.Stat(e.s.VaultPath + ".bak"); err == nil {
+		t.Fatal("a .bak file next to the vault")
+	}
+	if _, err := os.Stat(filepath.Join(e.s.StateDir, "previous.gpg")); err != nil {
+		t.Fatalf("no previous.gpg in this Mac's state after the second save: %v", err)
 	}
 	// plain gpg can always read the vault (disaster recovery)
 	out, err := exec.Command("gpg", "--homedir", e.userHome, "--batch", "--quiet", "--decrypt", e.s.VaultPath).Output()
@@ -391,8 +394,8 @@ func TestCopyToThenOpenThere(t *testing.T) {
 		t.Fatalf("entries after the move: %+v", s2.Vault.Entries)
 	}
 	add(t, moved, s2, "after move")
-	if _, err := os.Stat(dest + ".bak"); err != nil {
-		t.Fatalf("no backup next to the moved vault: %v", err)
+	if _, err := os.Stat(filepath.Join(moved.StateDir, "previous.gpg")); err != nil {
+		t.Fatalf("no previous copy after saving the moved vault: %v", err)
 	}
 	left, _ := filepath.Glob(filepath.Join(filepath.Dir(dest), ".*.tmp"))
 	if len(left) != 0 {
