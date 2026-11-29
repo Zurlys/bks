@@ -41,6 +41,14 @@ A terminal password manager for macOS. Your passwords live in **one GPG-encrypte
 
 ## Install
 
+### With Homebrew
+
+```sh
+brew install --cask zurlys/tap/bks
+```
+
+It installs the signed, notarized release for your Mac (Apple silicon or Intel). GnuPG comes separately: [GPG Suite](https://gpgtools.org), or `brew install gnupg pinentry-mac`.
+
 ### A release
 
 Download an archive from [Releases](https://github.com/Zurlys/bks/releases): `darwin_arm64` for Apple silicon, `darwin_universal` for Apple silicon and Intel; each release's notes give the exact commands to download, verify (checksum and GitHub build provenance) and install it.

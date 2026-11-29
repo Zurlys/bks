@@ -18,7 +18,11 @@ fi
 # previous release (none for the first release).
 compare=$(awk -v v="$v" 'index($0, "[" v "]: ") == 1 { print substr($0, length(v) + 5) }' CHANGELOG.md)
 
+brew=""
 if [ -n "${BKS_NOTARIZED:-}" ]; then
+  brew="With Homebrew: \`brew install --cask zurlys/tap/bks\` (the tap is updated shortly after each release). Or download:
+
+"
   signing="The binaries are signed with a Developer ID and notarized by Apple; the first time a downloaded copy runs, macOS checks that with Apple online. If macOS still refuses to run it (for example offline): \`xattr -dr com.apple.quarantine bks_${v}_darwin_*\`."
 else
   signing="The binaries are ad-hoc signed (with the hardened runtime), not notarized. Files downloaded with a browser get a quarantine flag that makes macOS refuse to run them; \`curl\` does not set it. If you used a browser: \`xattr -dr com.apple.quarantine bks_${v}_darwin_*\`."
@@ -32,7 +36,7 @@ cat <<NOTES
 
 ## Install
 
-Two downloads of the same program:
+${brew}Two downloads of the same program:
 
 - \`bks_${v}_darwin_arm64.tar.gz\`: Apple silicon (M1 and later)
 - \`bks_${v}_darwin_universal.tar.gz\`: Apple silicon and Intel

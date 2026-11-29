@@ -1,9 +1,11 @@
-# Homebrew formula for bks — a template for a future tap (github.com/Zurlys/homebrew-tap).
-# Not published yet. See RELEASING.md, "Homebrew", for how to use it.
+# Homebrew formula for bks, building from source: the one to submit to
+# homebrew-core once bks is notable enough (see RELEASING.md, "Homebrew").
+# Until then bks is offered as a cask in github.com/Zurlys/homebrew-tap
+# (scripts/homebrew-cask.sh).
 class Bks < Formula
   desc "Terminal password manager for macOS: one GPG-encrypted file, Touch ID, fuzzy search"
   homepage "https://zurlys.github.io/bks/"
-  url "https://github.com/Zurlys/bks/archive/refs/tags/v0.1.0-alpha.1.tar.gz"
+  url "https://github.com/Zurlys/bks/archive/refs/tags/v1.0.0.tar.gz"
   sha256 "REPLACE_WITH_THE_SHA256_OF_THAT_TARBALL"
   license "MIT"
   head "https://github.com/Zurlys/bks.git", branch: "main"

@@ -4,6 +4,21 @@ All notable changes to bks. The format follows [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-11-29
+
+The first stable release of bks: a terminal password manager for macOS that keeps your passwords in one GPG-encrypted file you can always open with plain `gpg -d`, unlocked with Touch ID day to day.
+
+What 1.0 promises:
+
+- Every release opens every vault an earlier one wrote. A change to the vault format will be a new major version, named first in its notes.
+- Releases are signed with a Developer ID and notarized by Apple, built from the tag by GitHub Actions, and come with checksums and a build attestation you can verify.
+
+What it is, in one list: one GPG-encrypted vault per name (iCloud Drive by default), Touch ID through the Secure Enclave, fuzzy search, one-time codes, a clipboard that stays on this Mac and clears after 30 seconds, locking on screen lock and sleep, merging between Macs that cannot roll anything back, a 1Password import, 30 days of dated copies, and written-down recovery for a new Mac, a lost Mac or an expired key.
+
+### Added
+
+- Homebrew: `brew install --cask zurlys/tap/bks` installs the signed release for your Mac (Apple silicon or Intel).
+
 ## [0.1.0-beta.3] - 2026-11-29
 
 The first signed and notarized release: a copy downloaded with a browser now opens like any other Mac app download.
@@ -108,7 +123,8 @@ First public pre-release. Feedback and bug reports are very welcome; security is
 - Command line: `get`, `otp`, `ls`, `add`, `gen` (characters or EFF diceware), `recipients add/remove`, `rotate`, `touchid`, `version`.
 - 1Password import from `.1pux` exports, with a dry run that shows no secrets.
 
-[Unreleased]: https://github.com/Zurlys/bks/compare/v0.1.0-beta.3...HEAD
+[Unreleased]: https://github.com/Zurlys/bks/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/Zurlys/bks/compare/v0.1.0-beta.3...v1.0.0
 [0.1.0-beta.3]: https://github.com/Zurlys/bks/compare/v0.1.0-beta.2...v0.1.0-beta.3
 [0.1.0-beta.2]: https://github.com/Zurlys/bks/compare/v0.1.0-beta.1...v0.1.0-beta.2
 [0.1.0-beta.1]: https://github.com/Zurlys/bks/compare/v0.1.0-alpha.3...v0.1.0-beta.1

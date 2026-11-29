@@ -20,6 +20,8 @@ GitHub never shows a pre-release as the repository's Latest release (the Release
 
 Promise at every version: a release can read every vault written by an earlier one.
 
+From 1.0.0 on, a change to the vault format (which older versions then refuse to open) is a new major version (`v2.0.0`), named first in its release notes; features are minor versions and fixes patch versions.
+
 ## Cutting a release
 
 1. Make sure `main` is green in CI.
@@ -100,26 +102,42 @@ Setting it up (once, and again when the certificate expires):
 
 If any of them leaks: revoke the certificate (developer.apple.com → Certificates) and the API key (App Store Connect → Integrations), make new ones, update the secrets, and publish a new release.
 
-## Homebrew (later)
+## Homebrew
 
-The formula is ready as a template in [packaging/homebrew/bks.rb](packaging/homebrew/bks.rb). It builds from the tag's source archive, installs `bks` and `bks-mac` together in `libexec` (bks only trusts the helper next to it) and links `bks` into the PATH. GnuPG is deliberately not a dependency: a second `gpg` would shadow GPG Suite.
+bks is offered through a tap, `github.com/Zurlys/homebrew-tap`, as a **cask**: it installs the signed, notarized release archive (arm64 on Apple silicon, universal on Intel), so users need neither Go nor Xcode, and Homebrew's quarantine check passes because the binaries are notarized. Only `bks` is linked onto the PATH; `bks-mac` stays next to it in the Caskroom (bks only trusts the helper beside its real path). GnuPG is deliberately not a dependency: a second `gpg` would shadow GPG Suite.
 
-To publish it:
+Users install with:
 
-1. Create the tap repository `Zurlys/homebrew-tap` with a `Formula/` folder.
-2. For a release tag, get the source archive's checksum:
+```sh
+brew install --cask zurlys/tap/bks
+```
 
-   ```sh
-   curl -sL https://github.com/Zurlys/bks/archive/refs/tags/v0.1.0.tar.gz | shasum -a 256
-   ```
+**Set the tap up once:**
 
-3. Copy `packaging/homebrew/bks.rb` to `Formula/bks.rb` in the tap, set `url` and `sha256`, and check it:
+```sh
+gh repo create Zurlys/homebrew-tap --public --description "Homebrew tap for bks"
+git clone git@github.com:Zurlys/homebrew-tap.git && cd homebrew-tap && mkdir Casks
+```
 
-   ```sh
-   brew install --build-from-source ./Formula/bks.rb
-   brew test bks && brew audit --strict bks
-   ```
+**For each release** (after it is published, only for signed releases):
 
-4. Push the tap. Users then install with `brew install zurlys/tap/bks`.
+```sh
+~/Projects/bks/scripts/homebrew-cask.sh v1.0.0 > Casks/bks.rb   # checksums from the release's SHA256SUMS
+brew audit --cask --strict --online Casks/bks.rb
+git add Casks/bks.rb && git commit -m "bks 1.0.0" && git push
+```
 
-For each later release, update `url` and `sha256` in the tap (by hand, or later from the release workflow with a token that can push to the tap).
+Later the release workflow can do this step itself, with a token that may push to the tap.
+
+### homebrew-core and homebrew-cask (the main repositories)
+
+`brew install bks` without a tap needs bks to be accepted into Homebrew's main repositories. They take only software with public interest beyond its author ([Package Acceptance Policy](https://docs.brew.sh/Package-Acceptance-Policy)): 30 forks, 30 watchers or 75 stars, and when the author submits it, as here, 90 forks, 90 watchers or 225 stars. Also a stable version (1.0.0 qualifies), an OSI licence (MIT qualifies), and no self-update or telemetry (bks has neither). Until the repository gets there, or someone else submits it, a submission would be closed; use the tap.
+
+When it does, the formula in [packaging/homebrew/bks.rb](packaging/homebrew/bks.rb), which builds from source (homebrew-core does not take prebuilt binaries), is the one to submit:
+
+1. `brew tap --force homebrew/core`, then copy `packaging/homebrew/bks.rb` to `$(brew --repository homebrew/core)/Formula/b/bks.rb`, and set `url` to the release's source archive and `sha256` to `curl -sL <url> | shasum -a 256`.
+2. Check it like Homebrew's CI will: `HOMEBREW_NO_INSTALL_FROM_API=1 brew install --build-from-source bks`, `brew test bks`, `brew audit --new --formula bks`, `brew style bks`.
+3. Commit as `bks 1.0.0 (new formula)` on a branch of your fork of `Homebrew/homebrew-core` and open a pull request; answer the maintainers' review.
+4. After that, new versions go in with `brew bump-formula-pr --url <new source archive> bks`.
+
+Once bks is in homebrew-core, retire the tap's cask (or point it at the formula) so there is only one way to install.
