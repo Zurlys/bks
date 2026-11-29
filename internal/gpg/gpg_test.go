@@ -249,3 +249,53 @@ func TestDoorOneAsksOnlyForTheKey(t *testing.T) {
 		t.Fatalf("door 1 should ask once, for the key's passphrase; pinentry was asked %d times:\n%s", n, log)
 	}
 }
+
+// listPackets runs gpg --list-packets on data without decrypting it.
+func listPackets(t *testing.T, home string, data []byte) string {
+	t.Helper()
+	cmd := exec.Command("gpg", "--homedir", home, "--batch", "--pinentry-mode", "error", "--list-only", "--list-packets")
+	cmd.Stdin = bytes.NewReader(data)
+	out, _ := cmd.CombinedOutput() // non-zero: --list-only does not decrypt
+	return string(out)
+}
+
+// The vault must stay readable by every GnuPG a Mac may have, 2.2 included.
+// GnuPG 2.3+ writes OCB ("AEAD encrypted packet", a v5 passphrase packet)
+// when the recipient key advertises AEAD, and 2.2 cannot read that.
+func TestVaultIsNotOCB(t *testing.T) {
+	user, bks, a, b := setup(t)
+	pub, err := user.ExportPublic(ctx, a.Primary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("gpg: %s", firstLine(exec.Command("gpg", "--version")))
+	t.Logf("recipient key features: %s", grepLine(listPackets(t, bks.Home, pub), "features"))
+
+	ct, err := bks.Encrypt(ctx, []byte(`{"x":1}`), []string{a.Subkey, b.Subkey}, strings.Repeat("ab", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	packets := listPackets(t, bks.Home, ct)
+	t.Logf("packets:\n%s", packets)
+	if strings.Contains(packets, "aead encrypted packet") || strings.Contains(packets, "symkey enc packet: version 5") {
+		t.Fatal("the vault is written with OCB (AEAD): GnuPG 2.2 cannot read it")
+	}
+	if !strings.Contains(packets, "encrypted data packet") || !strings.Contains(packets, "mdc_method: 2") {
+		t.Fatal("expected a SEIPD v1 packet (encrypted data packet with MDC)")
+	}
+}
+
+func firstLine(cmd *exec.Cmd) string {
+	out, _ := cmd.Output()
+	line, _, _ := strings.Cut(string(out), "\n")
+	return line
+}
+
+func grepLine(s, sub string) string {
+	for _, l := range strings.Split(s, "\n") {
+		if strings.Contains(l, sub) {
+			return strings.TrimSpace(l)
+		}
+	}
+	return "(none)"
+}
