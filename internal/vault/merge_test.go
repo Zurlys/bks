@@ -139,3 +139,38 @@ func TestMergeWithoutRecipientUnion(t *testing.T) {
 		t.Fatal("a pre-rotation copy brought back a removed recipient")
 	}
 }
+
+// A Mac whose clock is behind the entry's last change must still win with
+// its newer edit or deletion; merging the older copy must not undo it.
+func TestClockBehindStillWins(t *testing.T) {
+	a, b := twoCopies(t)
+	id := a.Entries[0].ID
+	ahead := now.Add(time.Hour) // the entry was last changed by a Mac an hour ahead
+	for _, v := range []*Vault{a, b} {
+		v.Entries[0].Updated = ahead
+	}
+
+	e := a.Entries[0]
+	e.Title = "edited behind"
+	got, err := a.Update(id, e, now) // this Mac's clock: an hour behind
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Updated.After(ahead) {
+		t.Fatalf("edit stamped %v, not after %v", got.Updated, ahead)
+	}
+	if m, _ := Merge(b, a, false); titles(m) != "edited behind" {
+		t.Fatalf("merge lost the edit: %q", titles(m))
+	}
+
+	c, d := twoCopies(t)
+	for _, v := range []*Vault{c, d} {
+		v.Entries[0].Updated = ahead
+	}
+	if err := c.Delete(c.Entries[0].ID, now); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := Merge(d, c, false); len(m.Entries) != 0 {
+		t.Fatalf("merge brought the deleted entry back: %q", titles(m))
+	}
+}

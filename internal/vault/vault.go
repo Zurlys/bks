@@ -249,7 +249,9 @@ func (v *Vault) Update(id string, e Entry, now time.Time) (Entry, error) {
 			return Entry{}, err
 		}
 	}
-	e.ID, e.Created, e.Updated = old.ID, old.Created, now.UTC()
+	// Never older than what it replaces: on a Mac whose clock is behind,
+	// a merge would otherwise keep the version this edit replaced.
+	e.ID, e.Created, e.Updated = old.ID, old.Created, after(now, old.Updated)
 	e.History = old.History
 	if old.Password != "" && e.Password != old.Password {
 		e.History = append([]PasswordChange{{Password: old.Password, Until: now.UTC()}}, e.History...)
@@ -266,12 +268,22 @@ func (v *Vault) Update(id string, e Entry, now time.Time) (Entry, error) {
 func (v *Vault) Delete(id string, now time.Time) error {
 	for i := range v.Entries {
 		if v.Entries[i].ID == id {
+			deleted := after(now, v.Entries[i].Updated) // see Update
 			v.Entries = append(v.Entries[:i:i], v.Entries[i+1:]...)
-			v.Tombstones = append(v.Tombstones, Tombstone{ID: id, Deleted: now.UTC()})
+			v.Tombstones = append(v.Tombstones, Tombstone{ID: id, Deleted: deleted})
 			return nil
 		}
 	}
 	return fmt.Errorf("no entry %s", id)
+}
+
+// after returns now (UTC), or a moment after prev if now is not later: a
+// change must sort after the version it replaces, whatever this Mac's clock.
+func after(now, prev time.Time) time.Time {
+	if now.After(prev) {
+		return now.UTC()
+	}
+	return prev.Add(time.Millisecond).UTC()
 }
 
 // Field returns a named value of the entry: password (default), username,
