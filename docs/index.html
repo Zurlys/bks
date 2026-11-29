@@ -135,15 +135,13 @@ cd bks &amp;&amp; make</pre>
 
   <section>
     <h2>Install</h2>
-    <p>With Homebrew: <code>brew install --cask zurlys/tap/bks</code>. Ready-made binaries, for Apple silicon or universal (Apple silicon and Intel), are also on the <a href="https://github.com/Zurlys/bks/releases">releases page</a>, with instructions to verify them. To build from source instead, you need macOS, <a href="https://gnupg.org">GnuPG</a> (tested with <a href="https://gpgtools.org">GPG Suite</a>; Homebrew's <code>gnupg</code> runs in CI), Go 1.27+ and the Xcode command-line tools.</p>
     <ol class="steps">
-      <li><p>Build both binaries:</p><pre><code>git clone https://github.com/Zurlys/bks
-cd bks
-make</code></pre></li>
-      <li><p>Put <code>bks</code> on your PATH, keeping it next to its helper:</p><pre><code>ln -s "$PWD/bin/bks" ~/.local/bin/bks</code></pre></li>
-      <li><p>Create the vault. bks lists your GPG keys (or creates one), tells you exactly what to back up, and offers Touch ID:</p><pre><code>bks init</code></pre></li>
+      <li><p>Install bks with Homebrew: the signed, notarized build for your Mac.</p><pre><code>brew install --cask zurlys/tap/bks</code></pre><p>bks also needs <a href="https://gnupg.org">GnuPG</a>: <a href="https://gpgtools.org">GPG Suite</a>, or <code>brew install gnupg pinentry-mac</code>.</p></li>
+      <li><p>Create the vault. bks lists your GPG keys (or creates one), tells you exactly what to back up, and offers Touch ID. On another Mac it finds your vaults in iCloud Drive instead:</p><pre><code>bks init</code></pre></li>
       <li><p>Open it:</p><pre><code>bks</code></pre></li>
     </ol>
+    <p>Later: <code>brew upgrade --cask bks</code>. Uninstalling (<code>brew uninstall --cask bks</code>) leaves your vaults alone.</p>
+    <p>Without Homebrew: download a release from the <a href="https://github.com/Zurlys/bks/releases">releases page</a> (its notes show how to verify it), or build from source with Go 1.27+ and the Xcode command-line tools: <code>git clone https://github.com/Zurlys/bks &amp;&amp; cd bks &amp;&amp; make install</code>.</p>
     <p>Then read the <a href="guide.html">guide</a>: finding and copying entries, adding them, tags, one-time codes and every shortcut.</p>
   </section>
 
