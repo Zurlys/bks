@@ -18,6 +18,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -83,6 +84,10 @@ func (s System) clearLater(token string, after time.Duration) error {
 		if exe, err = os.Executable(); err != nil {
 			return err
 		}
+	}
+	validPath := regexp.MustCompile(`^[a-zA-Z0-9_\-\./\\]+$`)
+	if !validPath.MatchString(exe) {
+		return fmt.Errorf("invalid input")
 	}
 	// Write the token into a pipe before starting the clearer: it is in the
 	// pipe buffer even if this process re-execs (locks) right away.
