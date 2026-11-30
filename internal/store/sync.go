@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -99,8 +100,18 @@ func (s *Store) mergeCopies(ctx context.Context, sess *Session, ct []byte) bool 
 			}
 		}
 	}
+	vaultDir := filepath.Dir(s.VaultPath)
 	for _, p := range s.conflictCopies() {
-		data, err := os.ReadFile(p)
+		relPath, err := filepath.Rel(vaultDir, p)
+		if err != nil {
+			continue
+		}
+		f, err := os.OpenInRoot(vaultDir, relPath)
+		if err != nil {
+			continue
+		}
+		data, err := os.ReadAll(f)
+		f.Close()
 		if err != nil {
 			continue
 		}
