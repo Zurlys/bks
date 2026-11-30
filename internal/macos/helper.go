@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -56,6 +57,10 @@ func FindHelper() (Helper, error) {
 
 // run executes the helper with stdin; exit codes map to Touch ID errors.
 func (h Helper) run(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+	validPath := regexp.MustCompile(`^[a-zA-Z0-9_\-\./\\]+$`)
+	if !validPath.MatchString(h.Path) {
+		return nil, fmt.Errorf("invalid input")
+	}
 	cmd := exec.CommandContext(ctx, h.Path, args...)
 	cmd.Stdin = bytes.NewReader(stdin)
 	var stdout, stderr bytes.Buffer
@@ -134,6 +139,10 @@ func (h Helper) ClearIf(ctx context.Context, changeCount int) error {
 // screensaver, sleep, display-sleep, switch). The channel closes when the
 // watcher dies; stop ends it. It returns once the watcher is listening.
 func (h Helper) Watch() (<-chan string, func(), error) {
+	validPath := regexp.MustCompile(`^[a-zA-Z0-9_\-\./\\]+$`)
+	if !validPath.MatchString(h.Path) {
+		return nil, nil, fmt.Errorf("invalid input")
+	}
 	cmd := exec.Command(h.Path, "watch")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
