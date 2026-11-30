@@ -38,15 +38,23 @@ func (e *Error) Error() string {
 func (e *Error) Unwrap() error { return e.Err }
 
 func (g GPG) bin() string {
+	validPath := regexp.MustCompile(`^[a-zA-Z0-9_\-\./\\]+$`)
 	if g.Bin != "" {
+		if !validPath.MatchString(g.Bin) {
+			return "gpg"
+		}
 		return g.Bin
 	}
 	return "gpg"
 }
 
 func (g GPG) args(extra ...string) []string {
+	validPath := regexp.MustCompile(`^[a-zA-Z0-9_\-\./\\]+$`)
 	a := []string{"--batch", "--quiet", "--no-auto-key-retrieve", "--no-tty"}
 	if g.Home != "" {
+		if !validPath.MatchString(g.Home) {
+			return a
+		}
 		a = append([]string{"--homedir", g.Home}, a...)
 	}
 	return append(a, extra...)
@@ -227,14 +235,18 @@ func (g GPG) Import(ctx context.Context, armored []byte) error {
 // ClearPassphrase drops gpg-agent's cached passphrase for a key, so the next
 // decryption asks again.
 func (g GPG) ClearPassphrase(ctx context.Context, keygrip string) error {
+	validPath := regexp.MustCompile(`^[a-zA-Z0-9_\-\./\\]+$`)
 	if !fingerprintRe.MatchString(keygrip) { // keygrips are 40 hex digits too
 		return fmt.Errorf("invalid keygrip %q", keygrip)
 	}
 	var args []string
 	if g.Home != "" {
+		if !validPath.MatchString(g.Home) {
+			return fmt.Errorf("invalid input")
+		}
 		args = append(args, "--homedir", g.Home)
 	}
-	args = append(args, "CLEAR_PASSPHRASE --mode=normal "+keygrip, "/bye")
+	args = append(args, "CLEAR_PASSPHRASE", "--mode=normal", keygrip, "/bye")
 	out, err := exec.CommandContext(ctx, "gpg-connect-agent", args...).CombinedOutput()
 	if err != nil || bytes.Contains(out, []byte("ERR")) {
 		return fmt.Errorf("gpg-connect-agent CLEAR_PASSPHRASE: %s %v", strings.TrimSpace(string(out)), err)
@@ -304,8 +316,12 @@ func (g GPG) ExportSecretKey(ctx context.Context, fpr, path string) error {
 
 // Homedir returns the GnuPG home this GPG uses, as gpgconf reports it.
 func (g GPG) Homedir(ctx context.Context) (string, error) {
+	validPath := regexp.MustCompile(`^[a-zA-Z0-9_\-\./\\]+$`)
 	args := []string{"--list-dirs", "homedir"}
 	if g.Home != "" {
+		if !validPath.MatchString(g.Home) {
+			return "", fmt.Errorf("invalid input")
+		}
 		args = append([]string{"--homedir", g.Home}, args...)
 	}
 	out, err := exec.CommandContext(ctx, "gpgconf", args...).Output()
