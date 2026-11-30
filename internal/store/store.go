@@ -211,6 +211,11 @@ func (s *Store) UnlockWithSecret(ctx context.Context, u []byte) (*Session, error
 // deleted) but this Mac has a last good copy, that copy is returned with
 // readOnly set.
 func (s *Store) readVault() (ct []byte, readOnly bool, err error) {
+	for _, seg := range strings.Split(filepath.ToSlash(s.VaultPath), "/") {
+		if seg == ".." {
+			return nil, false, fmt.Errorf("invalid file path")
+		}
+	}
 	ct, err = os.ReadFile(s.VaultPath)
 	if err == nil {
 		return ct, false, nil
@@ -219,7 +224,13 @@ func (s *Store) readVault() (ct []byte, readOnly bool, err error) {
 	if errors.Is(err, fs.ErrPermission) {
 		hint = "; macOS blocked access: allow your terminal app in System Settings → Privacy & Security → Files and Folders (iCloud Drive or the vault's folder)"
 	}
-	if lg, lerr := os.ReadFile(s.lastGoodPath()); lerr == nil {
+	lgPath := s.lastGoodPath()
+	for _, seg := range strings.Split(filepath.ToSlash(lgPath), "/") {
+		if seg == ".." {
+			return nil, false, fmt.Errorf("invalid file path")
+		}
+	}
+	if lg, lerr := os.ReadFile(lgPath); lerr == nil {
 		s.warn("cannot read %s (%v): showing this Mac's last good copy, read-only%s", s.VaultPath, err, hint)
 		return lg, true, nil
 	}
@@ -424,6 +435,11 @@ func (s *Store) Save(ctx context.Context, sess *Session) error {
 	defer unlock()
 
 	v := sess.Vault
+	for _, seg := range strings.Split(filepath.ToSlash(s.VaultPath), "/") {
+		if seg == ".." {
+			return fmt.Errorf("invalid file path")
+		}
+	}
 	cur, err := os.ReadFile(s.VaultPath)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -532,6 +548,11 @@ func (s *Store) keepHistory(old []byte) error {
 // verify re-reads the written file and proves both doors: door 2 decrypts it
 // to exactly pt, and there is one public-key packet per pinned subkey.
 func (s *Store) verify(ctx context.Context, path string, pt []byte, pass string, subkeys []string) ([]byte, error) {
+	for _, seg := range strings.Split(filepath.ToSlash(path), "/") {
+		if seg == ".." {
+			return nil, fmt.Errorf("invalid file path")
+		}
+	}
 	got, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -744,7 +765,13 @@ func (s *Store) devicePath() string { return filepath.Join(s.StateDir, "device.j
 
 func (s *Store) loadDevice() (device, error) {
 	var d device
-	b, err := os.ReadFile(s.devicePath())
+	devPath := s.devicePath()
+	for _, seg := range strings.Split(filepath.ToSlash(devPath), "/") {
+		if seg == ".." {
+			return d, fmt.Errorf("invalid file path")
+		}
+	}
+	b, err := os.ReadFile(devPath)
 	if errors.Is(err, fs.ErrNotExist) {
 		return d, nil
 	}
@@ -768,10 +795,21 @@ func (s *Store) saveDevice(d device) error {
 // lock serialises saves by bks processes on this Mac. The lock file lives
 // in the state dir, never next to a synced vault.
 func (s *Store) lock() (func(), error) {
+	for _, seg := range strings.Split(filepath.ToSlash(s.StateDir), "/") {
+		if seg == ".." {
+			return nil, fmt.Errorf("invalid file path")
+		}
+	}
 	if err := os.MkdirAll(s.StateDir, 0o700); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(s.StateDir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	lockPath := filepath.Join(s.StateDir, "lock")
+	for _, seg := range strings.Split(filepath.ToSlash(lockPath), "/") {
+		if seg == ".." {
+			return nil, fmt.Errorf("invalid file path")
+		}
+	}
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -822,6 +860,11 @@ func writeFileAtomic(path string, data []byte) error {
 }
 
 func syncDir(dir string) {
+	for _, seg := range strings.Split(filepath.ToSlash(dir), "/") {
+		if seg == ".." {
+			return
+		}
+	}
 	if d, err := os.Open(dir); err == nil {
 		_ = d.Sync()
 		d.Close()
