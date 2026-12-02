@@ -549,3 +549,23 @@ func TestInitFindsICloudVaults(t *testing.T) {
 		t.Fatalf("saved config: %+v", reloaded.Vaults)
 	}
 }
+
+// Warnings and errors can quote a file planted in the sync folder (a
+// conflict-copy name) or vault content: their control characters are shown,
+// never sent to the terminal.
+func TestWarningsAndErrorsShowControlCharacters(t *testing.T) {
+	const planted = "ignoring vault \x1b]0;title\a\x1b[2J.gpg: does not open with this vault's unlock secret"
+	var buf bytes.Buffer
+	warnTo(&buf)(planted)
+	for _, out := range []string{buf.String(), errorLine(errors.New(planted + "\nsecond line"))} {
+		if strings.ContainsAny(out, "\x1b\a") {
+			t.Fatalf("control characters reach the terminal: %q", out)
+		}
+		if !strings.Contains(out, "vault ^[]0;title^G^[[2J.gpg") {
+			t.Fatalf("the file name should be shown with visible controls: %q", out)
+		}
+	}
+	if got := errorLine(errors.New("first\nsecond")); got != "bks: first\nsecond" {
+		t.Fatalf("multi-line errors keep their lines: %q", got)
+	}
+}

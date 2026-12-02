@@ -26,6 +26,7 @@ gpg       GnuPG 2.2+           all OpenPGP encryption and decryption
 | `internal/importer` | 1Password `.1pux` import |
 | `internal/macos` | helper wrapper, Keychain and iCloud checks |
 | `internal/gen` | password and diceware generator |
+| `internal/display` | makes text bks did not write (entries, labels, file names, gpg output) safe to print: control characters become visible |
 | `macos/bks-mac.swift` | the helper |
 
 ## Files
@@ -112,7 +113,7 @@ Unlocking happens before the full-screen UI starts; warnings from it (for exampl
 - **Saving after another Mac saved** merges the newer file in first, then saves.
 - **Unreadable vault** (offline, evicted by iCloud): this Mac's last good copy opens read-only.
 - **Merge rules:** per entry the newer `updated` wins (an edit or deletion is always stamped after what it replaces, so a Mac whose clock is behind still wins with its newer change); a tombstone removes an entry unless it was edited after the deletion; recipients are united — but only from copies with the current U.
-- **Format rule:** any new field bumps `format`. An older bks then refuses the vault ("upgrade bks") instead of saving it without the fields it does not know. Format 2 (beta) replaced the single `prev_unlock_secret` with a list and dropped the synced settings, which nothing could change: the timings are fixed (idle lock 5 min, at most 8 h unlocked, clipboard 30 s).
+- **Format rule:** any new field bumps `format`. `unlock_secret` (base64, 32 bytes) and `prev_unlock_secrets` keep their names and encoding in every format: bks checks them against the pin before it reads anything else, including `format`. An older bks then refuses the vault ("upgrade bks") instead of saving it without the fields it does not know. Format 2 (beta) replaced the single `prev_unlock_secret` with a list and dropped the synced settings, which nothing could change: the timings are fixed (idle lock 5 min, at most 8 h unlocked, clipboard 30 s).
 - **Rotation** (`bks recipients remove`): a new U is generated and the old one kept first in `prev_unlock_secrets` (the last 3). Another Mac accepts the new U only if the old one matches its pin, and only after asking; it then turns off its Touch ID enrolment for the old secret. The rotating Mac re-enrols Touch ID itself. Copies from before a rotation can never bring back a removed recipient.
 
 ## Touch ID

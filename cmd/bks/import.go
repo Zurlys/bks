@@ -11,6 +11,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/Zurlys/bks/internal/display"
 	"github.com/Zurlys/bks/internal/importer"
 	"github.com/Zurlys/bks/internal/macos"
 	"github.com/Zurlys/bks/internal/store"
@@ -151,8 +152,8 @@ func printPlan(w io.Writer, r *importer.Result, detailed bool) {
 				}
 				fields = append(fields, name)
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%d\t%s\t%s\n", e.Title, e.Username, len(e.URLs), otp, len(e.History),
-				strings.Join(fields, ", "), strings.Join(e.Tags, " "))
+			fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%d\t%s\t%s\n", display.Line(e.Title), display.Line(e.Username), len(e.URLs), otp, len(e.History),
+				display.Line(strings.Join(fields, ", ")), display.Line(strings.Join(e.Tags, " ")))
 		}
 		tw.Flush()
 		fmt.Fprintln(w, "(* = secret field; values are never shown here)")
@@ -160,13 +161,13 @@ func printPlan(w io.Writer, r *importer.Result, detailed bool) {
 	if len(r.Partial) > 0 {
 		fmt.Fprintf(w, "\nimported, but without (%d):\n", len(r.Partial))
 		for _, sk := range r.Partial {
-			fmt.Fprintf(w, "  %s — %s\n", sk.Title, sk.Reason)
+			fmt.Fprintf(w, "  %s — %s\n", display.Line(sk.Title), display.Line(sk.Reason))
 		}
 	}
 	if len(r.Skipped) > 0 {
 		fmt.Fprintf(w, "\nnot imported (%d):\n", len(r.Skipped))
 		for _, sk := range r.Skipped {
-			fmt.Fprintf(w, "  %s — %s\n", sk.Title, sk.Reason)
+			fmt.Fprintf(w, "  %s — %s\n", display.Line(sk.Title), display.Line(sk.Reason))
 		}
 	}
 }

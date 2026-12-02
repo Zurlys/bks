@@ -36,7 +36,7 @@ From 1.0.0 on, a change to the vault format (which older versions then refuse to
 
    `git tag -s` signs with `user.signingkey`, or with gpg's default key when that is unset — set the key you want once per clone: `git config user.signingkey <fingerprint>`.
 
-5. Approve it: once the tests pass, the `release` job waits for you. Open the run (Actions tab, or the link in GitHub's e-mail), choose **Review deployments**, tick `release`, **Approve and deploy**. When it finishes, the release is on the [releases page](https://github.com/Zurlys/bks/releases).
+5. Approve it: once the tests pass, the `build` job waits for you. Open the run (Actions tab, or the link in GitHub's e-mail), choose **Review deployments**, tick `release`, **Approve and deploy**. When it is published, the release is on the [releases page](https://github.com/Zurlys/bks/releases). For a signed stable release the `tap` job then waits for a second approval the same way: it holds the tap's deploy key.
 
 ## What the release workflow does
 
@@ -45,19 +45,29 @@ The **test** job has no access to any signing secret:
 1. Checks the tag looks like `vX.Y.Z[-pre]` and that CHANGELOG.md has a section for it.
 2. Runs the full test suite.
 
-The **release** job runs after the tests pass and you approve the `release` environment:
+The **build** job runs after the tests pass and you approve the `release` environment. It uses no Go cache (a cache written by another job could change what gets signed) and never runs what it builds:
 
-1. Imports the Developer ID certificate into a temporary keychain, builds `bks` and `bks-mac` for arm64 and x86_64, stamps the version (`bks version` prints the tag), signs them with the Developer ID, the hardened runtime and a secure timestamp, deletes the keychain, and packs two archives with LICENSE, README, GUIDE and SECURITY: `bks_X.Y.Z_darwin_arm64.tar.gz` (Apple silicon) and `bks_X.Y.Z_darwin_universal.tar.gz` (Apple silicon and Intel, joined with `lipo`), plus `SHA256SUMS` for both.
-2. Notarizes all four binaries in one submission, and fails unless Apple answers `Accepted` (the notarization log is printed otherwise).
-3. Checks the architectures, the version, the hardened runtime, the team's Developer ID signature with its timestamp, and that Apple knows the binaries as notarized.
-4. Creates a signed build-provenance attestation for the archives: anyone can run `gh attestation verify <archive> --repo Zurlys/bks` to prove it was built by this workflow from this tag.
-5. Publishes the GitHub release with the archives, the checksums and the notes: the changelog section, a link to all changes since the previous release, and install steps. From 1.0.0 on, a `-` in the tag makes it a pre-release.
+1. Verifies the Go modules against `go.sum`.
+2. Imports the Developer ID certificate into a temporary keychain, builds `bks` and `bks-mac` for arm64 and x86_64, stamps the version (`bks version` prints the tag), signs them with the Developer ID, the hardened runtime and a secure timestamp, deletes the keychain, and packs two archives with LICENSE, README, GUIDE and SECURITY: `bks_X.Y.Z_darwin_arm64.tar.gz` (Apple silicon) and `bks_X.Y.Z_darwin_universal.tar.gz` (Apple silicon and Intel, joined with `lipo`), plus `SHA256SUMS` for both.
+3. Notarizes all four binaries in one submission, and fails unless Apple answers `Accepted` (the notarization log is printed otherwise).
+4. Hands the archives to the next jobs as an artifact, and their checksums as a job output, which later jobs cannot change.
+
+The **check** job has no secrets. It checks the archives against the build's checksums, then runs the binaries: the architectures, the version, the hardened runtime, the team's Developer ID signature with its timestamp, and that Apple knows the binaries as notarized.
+
+The **publish** job runs nothing that was built:
+
+1. Checks the archives against the build's checksums again.
+2. Creates a signed build-provenance attestation for the archives: anyone can run `gh attestation verify <archive> --repo Zurlys/bks` to prove it was built by this workflow from this tag.
+3. Publishes the GitHub release with the archives, the checksums and the notes: the changelog section, a link to all changes since the previous release, and install steps. From 1.0.0 on, a `-` in the tag makes it a pre-release.
+
+The **tap** job (signed stable releases only, after a second approval) updates the Homebrew tap from a fresh checkout; see Homebrew below.
 
 Locally, `scripts/build-release.sh vX.Y.Z` builds the same archives signed ad-hoc (output in `dist/`, which git ignores), `scripts/check-release.sh vX.Y.Z` checks them, and `scripts/release-notes.sh X.Y.Z` prints the notes.
 
 ## If something goes wrong
 
 - **The workflow failed before publishing:** fix it on `main`, then move the tag: `git tag -d vX && git push origin :refs/tags/vX`, re-tag, push again.
+- **Published, but the `tap` job failed or was rejected:** the release itself is fine. Re-run only the `tap` job (the run's **Re-run failed jobs**), or update the tap by hand (Homebrew below).
 - **A bad release was published:** don't reuse its version. Delete or edit the release text if needed, fix, and release the next version.
 
 ## Signing and notarization
@@ -120,7 +130,7 @@ gh repo create Zurlys/homebrew-tap --public --description "Homebrew tap for bks"
 git clone git@github.com:Zurlys/homebrew-tap.git && cd homebrew-tap && mkdir Casks
 ```
 
-**For each release** the release workflow updates the tap itself, as its last step: for a signed release without a hyphen in its tag, it writes `Casks/bks.rb` from the release's `SHA256SUMS` (`scripts/homebrew-cask.sh`) and pushes it, so `brew upgrade --cask bks` gets the new version right away. Pre-releases (`v1.1.0-rc.1`) and unsigned releases leave the tap alone.
+**For each release** the release workflow updates the tap itself, in its last job (`tap`, which waits for your approval): for a signed release without a hyphen in its tag, it writes `Casks/bks.rb` from the release's `SHA256SUMS` (`scripts/homebrew-cask.sh`) and pushes it, so `brew upgrade --cask bks` gets the new version right away. Pre-releases (`v1.1.0-rc.1`) and unsigned releases leave the tap alone.
 
 It pushes with a **deploy key**: an SSH key that may write to `Zurlys/homebrew-tap` and nothing else, and does not expire. Its private half is the secret `TAP_DEPLOY_KEY` in the `release` environment. The workflow checks GitHub's host key against the keys GitHub publishes through its API. Set it up once, from a terminal; the private key never lands on disk outside a temporary folder:
 

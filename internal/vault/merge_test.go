@@ -171,3 +171,25 @@ func TestClockBehindStillWins(t *testing.T) {
 		t.Fatalf("merge brought the deleted entry back: %q", titles(m))
 	}
 }
+
+func TestClampFuture(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	far := time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
+	soon := now.Add(MaxFuture - time.Minute) // a clock a little ahead: left alone
+	v := &Vault{
+		Entries: []Entry{
+			{ID: "a", Created: far, Updated: far},
+			{ID: "b", Created: now, Updated: soon},
+		},
+		Tombstones: []Tombstone{{ID: "c", Deleted: far}, {ID: "d", Deleted: soon}},
+	}
+	if n := v.ClampFuture(now); n != 2 {
+		t.Fatalf("re-dated %d, want 2", n)
+	}
+	if !v.Entries[0].Updated.Equal(now) || !v.Entries[0].Created.Equal(now) || !v.Tombstones[0].Deleted.Equal(now) {
+		t.Fatalf("not re-dated to now: %+v %+v", v.Entries[0], v.Tombstones[0])
+	}
+	if !v.Entries[1].Updated.Equal(soon) || !v.Tombstones[1].Deleted.Equal(soon) {
+		t.Fatal("re-dated a change within MaxFuture")
+	}
+}

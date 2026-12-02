@@ -17,6 +17,7 @@ import (
 	"github.com/mattn/go-runewidth"
 
 	"github.com/Zurlys/bks/internal/clipboard"
+	"github.com/Zurlys/bks/internal/display"
 	"github.com/Zurlys/bks/internal/otp"
 	"github.com/Zurlys/bks/internal/search"
 	"github.com/Zurlys/bks/internal/vault"
@@ -686,7 +687,7 @@ func (m Model) View() string {
 	status := ""
 	switch {
 	case m.status != "" && (m.sticky || now.Before(m.statusUntil)):
-		status = warn.Render(trunc(m.status, w-2))
+		status = warn.Render(trunc(strings.ReplaceAll(m.status, "\n", " "), w-2)) // one line
 	case m.copied != "" && now.Before(m.clearAt):
 		where := " (this Mac only)"
 		if !m.opt.Concealed {
@@ -764,7 +765,7 @@ func (m Model) detailView(width, height int) string {
 	now := m.opt.Now()
 	var tags []string
 	for _, t := range e.Tags {
-		tags = append(tags, "#"+t)
+		tags = append(tags, "#"+display.Line(t))
 	}
 	tagStr := dim.Render(strings.Join(tags, " "))
 	title := bold.Render(trunc(e.Title, max(10, width-lipgloss.Width(tagStr)-2)))
@@ -844,7 +845,7 @@ func wrap(s string, w int) []string {
 	var out []string
 	var cur strings.Builder
 	cw := 0
-	for _, r := range s {
+	for _, r := range display.Line(s) {
 		rw := runewidth.RuneWidth(r)
 		if cw+rw > w && cw > 0 {
 			out = append(out, cur.String())
@@ -861,7 +862,7 @@ func trunc(s string, w int) string {
 	if w <= 0 {
 		return ""
 	}
-	return runewidth.Truncate(s, w, "…")
+	return runewidth.Truncate(display.Line(s), w, "…")
 }
 
 func clock(d time.Duration) string {

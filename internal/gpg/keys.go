@@ -263,6 +263,16 @@ func (g GPG) SecretKeys(ctx context.Context) ([]Key, error) {
 	return ParseKeys(out)
 }
 
+// ShowKeys lists the keys in an armored public key block without importing
+// them anywhere.
+func (g GPG) ShowKeys(ctx context.Context, armored []byte) ([]Key, error) {
+	out, err := g.exec(ctx, "show-keys", armored, nil, "--with-colons", "--fixed-list-mode", "--show-keys")
+	if err != nil {
+		return nil, err
+	}
+	return ParseKeys(out)
+}
+
 // ListKeys lists the public keyblocks matching id.
 func (g GPG) ListKeys(ctx context.Context, id string) ([]Key, error) {
 	out, err := g.exec(ctx, "list-keys", nil, nil,
