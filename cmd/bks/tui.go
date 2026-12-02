@@ -14,6 +14,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/Zurlys/bks/internal/clipboard"
+	"github.com/Zurlys/bks/internal/display"
 	"github.com/Zurlys/bks/internal/gen"
 	"github.com/Zurlys/bks/internal/macos"
 	"github.com/Zurlys/bks/internal/store"
@@ -109,7 +110,7 @@ func cmdTUI(ctx context.Context, sel string) error {
 				break
 			}
 			fmt.Fprintf(os.Stderr, "bks: the GPG unlock did not work (%s). Using Touch ID this time; if you no longer know\n"+
-				"     the passphrase, see \"When something goes wrong\" in the README while Touch ID still works.\n", firstLine(err.Error()))
+				"     the passphrase, see \"When something goes wrong\" in the README while Touch ID still works.\n", display.Line(firstLine(err.Error())))
 			choice = 'u'
 		}
 		if choice == 'g' || !s.TouchIDEnrolled() {
@@ -147,7 +148,7 @@ func cmdTUI(ctx context.Context, sel string) error {
 
 	if len(warnings) > 0 {
 		for _, w := range warnings {
-			fmt.Fprintln(os.Stderr, "bks: warning:", w)
+			fmt.Fprintln(os.Stderr, "bks: warning:", display.Text(w))
 		}
 		fmt.Fprint(os.Stderr, "\nPress Enter to continue, q to quit. ")
 		if !waitEnter() {

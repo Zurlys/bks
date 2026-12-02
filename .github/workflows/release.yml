@@ -38,18 +38,22 @@ jobs:
       - name: Test
         run: make test
 
-  # Signing and publishing. The `release` environment holds the Developer ID
+  # Building and signing. The `release` environment holds the Developer ID
   # certificate and the notarization key; it only serves v* tags and waits
   # for the maintainer's approval. Each secret reaches only its own step.
-  release:
+  # Nothing built here is ever run here: the binaries run only in `check`,
+  # which has no secrets. No Go cache either: a cache written by another
+  # job could change what gets signed.
+  build:
     needs: test
     runs-on: macos-latest
     timeout-minutes: 60
     environment: release
     permissions:
-      contents: write     # create the GitHub release
-      id-token: write     # sign the build provenance
-      attestations: write
+      contents: read
+    outputs:
+      team: ${{ steps.out.outputs.team }}
+      sums: ${{ steps.out.outputs.sums }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,6 +62,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
+
+      - name: Verify the Go modules
+        run: go mod verify
 
       # Signing is on when the environment has the APPLE_TEAM_ID variable.
       # Without it the release is ad-hoc signed and its notes say so; with
@@ -101,15 +109,94 @@ jobs:
           unset NOTARY_KEY_P8
           scripts/notarize.sh
 
-      - name: Check the built binaries
+      - name: Remove signing material
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/notary.p8"
+
+      # The checksums leave this job as a job output, which later jobs cannot
+      # change: `check` runs the built binaries, and they could upload
+      # artifacts of their own to this run.
+      - name: Record the team and the checksums
+        id: out
         env:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
-        run: scripts/check-release.sh "$GITHUB_REF_NAME" "$APPLE_TEAM_ID"
+        run: |
+          echo "team=$APPLE_TEAM_ID" >> "$GITHUB_OUTPUT"
+          { echo "sums<<SHA256SUMS_END"; cat dist/SHA256SUMS; echo "SHA256SUMS_END"; } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            dist/*.tar.gz
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+  # Runs the built binaries (version, architectures, signature, Apple's
+  # notarization) with no secret in reach.
+  check:
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+
+      - name: Check the built binaries
+        env:
+          TEAM: ${{ needs.build.outputs.team }}
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: |
+          # exactly the files build made: nothing added, nothing swapped
+          want=$({ printf '%s\n' "$SUMS" | awk '{ print $2 }'; echo SHA256SUMS; } | sort)
+          [ "$want" = "$(ls -A dist | sort)" ] || { echo "::error::dist/ does not hold exactly the files the build made"; ls -lA dist; exit 1; }
+          printf '%s\n' "$SUMS" | cmp - dist/SHA256SUMS
+          (cd dist && shasum -a 256 -c SHA256SUMS && for f in *.tar.gz; do tar -xzf "$f"; done)
+          scripts/check-release.sh "$GITHUB_REF_NAME" "$TEAM"
+
+  # Publishes exactly the archives `build` made: their checksums come from
+  # build's job output, not from the artifact. Runs nothing that was built.
+  publish:
+    needs: [build, check]
+    runs-on: macos-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write     # create the GitHub release
+      id-token: write     # sign the build provenance
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+
+      - name: Check the archives against the build's checksums
+        env:
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: |
+          # exactly the files build made: nothing added, nothing swapped
+          want=$({ printf '%s\n' "$SUMS" | awk '{ print $2 }'; echo SHA256SUMS; } | sort)
+          [ "$want" = "$(ls -A dist | sort)" ] || { echo "::error::dist/ does not hold exactly the files the build made"; ls -lA dist; exit 1; }
+          printf '%s\n' "$SUMS" | cmp - dist/SHA256SUMS
+          (cd dist && shasum -a 256 -c SHA256SUMS)
 
       - name: Release notes
         env:
-          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
-        run: BKS_NOTARIZED="${APPLE_TEAM_ID:+1}" scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/release-notes.md"
+          TEAM: ${{ needs.build.outputs.team }}
+        run: BKS_NOTARIZED="${TEAM:+1}" scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/release-notes.md"
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -129,13 +216,26 @@ jobs:
             --title "bks $GITHUB_REF_NAME" \
             --notes-file "$RUNNER_TEMP/release-notes.md"
 
-      # The Homebrew cask points at the signed, notarized archives, so only
-      # signed stable releases go to the tap. TAP_DEPLOY_KEY is a deploy key
-      # that may write to Zurlys/homebrew-tap and nothing else.
+  # The Homebrew cask points at the signed, notarized archives, so only
+  # signed stable releases go to the tap. TAP_DEPLOY_KEY is a deploy key
+  # that may write to Zurlys/homebrew-tap and nothing else. A job of its own,
+  # from a fresh checkout, so nothing built can reach the key: the
+  # `release` environment asks for approval again.
+  tap:
+    needs: [build, publish]
+    if: needs.build.outputs.team != '' && !contains(github.ref_name, '-')
+    runs-on: macos-latest
+    timeout-minutes: 15
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Update the Homebrew tap
-        if: vars.APPLE_TEAM_ID != '' && !contains(github.ref_name, '-')
         env:
           TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
+          SUMS: ${{ needs.build.outputs.sums }}
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ -z "$TAP_DEPLOY_KEY" ]; then
@@ -147,12 +247,13 @@ jobs:
           trap 'rm -rf "$d"' EXIT
           (umask 077 && printf '%s\n' "$TAP_DEPLOY_KEY" > "$d/key")
           unset TAP_DEPLOY_KEY
+          printf '%s\n' "$SUMS" > "$d/SHA256SUMS"
           # GitHub's SSH host keys, from its API over HTTPS: no trust on first use.
           gh api meta --jq '.ssh_keys[]' | sed 's/^/github.com /' > "$d/known_hosts"
           export GIT_SSH_COMMAND="ssh -i $d/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$d/known_hosts -o StrictHostKeyChecking=yes"
           git clone -q git@github.com:Zurlys/homebrew-tap.git "$d/repo"
           mkdir -p "$d/repo/Casks"
-          scripts/homebrew-cask.sh "$GITHUB_REF_NAME" dist/SHA256SUMS > "$d/repo/Casks/bks.rb"
+          scripts/homebrew-cask.sh "$GITHUB_REF_NAME" "$d/SHA256SUMS" > "$d/repo/Casks/bks.rb"
           cd "$d/repo" || exit 1
           git add Casks/bks.rb
           if git diff --cached --quiet; then
@@ -164,9 +265,6 @@ jobs:
           git push -q origin HEAD
           echo "tap updated: brew upgrade --cask bks now gets ${GITHUB_REF_NAME#v}"
 
-      - name: Remove signing material
+      - name: Remove the deploy key
         if: always()
-        run: |
-          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
-          rm -f "$RUNNER_TEMP/notary.p8"
-          rm -rf "$RUNNER_TEMP/tap"
+        run: rm -rf "$RUNNER_TEMP/tap"

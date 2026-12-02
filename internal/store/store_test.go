@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -144,6 +145,81 @@ func TestForgedVaultRefused(t *testing.T) {
 	}
 }
 
+// plainMessage is an OpenPGP literal packet holding body, not encrypted at
+// all: gpg --decrypt outputs it whatever passphrase or key it is given.
+// Anyone who can write to the sync folder can plant one.
+func plainMessage(t *testing.T, home, body string) []byte {
+	t.Helper()
+	cmd := exec.Command("gpg", "--homedir", home, "--batch", "--store", "--output", "-")
+	cmd.Stdin = strings.NewReader(body)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// A planted file is refused for its unlock secret before anything else in
+// it is looked at: it cannot claim to need a newer bks, nor get its own text
+// (escape sequences) into an error message.
+func TestPlantedVaultRefusedBeforeParsing(t *testing.T) {
+	e := newEnv(t)
+	sess := e.init(t)
+	u := append([]byte(nil), sess.Vault.UnlockSecret...)
+	other := strings.Repeat("A", 43) + "=" // base64 of 32 zero bytes, not this vault's secret
+	for name, body := range map[string]string{
+		"newer format": `{"format":99,"unlock_secret":"` + other + `"}`,
+		"escape in an error": `{"format":2,"unlock_secret":"` + other + `","recipients":[{"label":"x",` +
+			`"subkey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","pubkey":"x"}],` +
+			`"entries":[{"id":"\u001b]0;title\u0007\u001b[2J","title":""}]}`,
+	} {
+		if err := os.WriteFile(e.s.VaultPath, plainMessage(t, e.userHome, body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for door, unlock := range map[string]func() (*Session, error){
+			"gpg":    func() (*Session, error) { return e.s.UnlockGPG(ctx) },
+			"secret": func() (*Session, error) { return e.s.UnlockWithSecret(ctx, u) },
+		} {
+			_, err := unlock()
+			if !errors.Is(err, ErrForged) {
+				t.Errorf("%s, door %s: got %v, want ErrForged", name, door, err)
+			}
+			if err != nil && strings.Contains(err.Error(), "\x1b") {
+				t.Errorf("%s, door %s: the error carries the file's escape sequence: %q", name, door, err)
+			}
+		}
+	}
+	// No unlock secret at all: refused without quoting the file.
+	if err := os.WriteFile(e.s.VaultPath, plainMessage(t, e.userHome, `{"format":99}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.UnlockWithSecret(ctx, u); err == nil || errors.Is(err, vault.ErrNewerFormat) {
+		t.Errorf("no unlock secret: got %v, want a refusal that is not ErrNewerFormat", err)
+	}
+}
+
+// A genuine vault from a newer bks (this vault's own unlock secret) still
+// says so, through both doors.
+func TestNewerFormatStillReported(t *testing.T) {
+	e := newEnv(t)
+	sess := e.init(t)
+	u := sess.Vault.UnlockSecret
+	body := fmt.Sprintf(`{"format":99,"unlock_secret":%q}`, base64.StdEncoding.EncodeToString(u))
+	ct, err := e.s.BKS.Encrypt(ctx, []byte(body), []string{e.key.Subkey}, sess.Vault.Passphrase())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(e.s.VaultPath, ct, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.UnlockGPG(ctx); !errors.Is(err, vault.ErrNewerFormat) {
+		t.Errorf("door 1: got %v, want ErrNewerFormat", err)
+	}
+	if _, err := e.s.UnlockWithSecret(ctx, u); !errors.Is(err, vault.ErrNewerFormat) {
+		t.Errorf("door 2: got %v, want ErrNewerFormat", err)
+	}
+}
+
 func TestTrustOnFirstUse(t *testing.T) {
 	e := newEnv(t)
 	e.init(t)
@@ -155,7 +231,7 @@ func TestTrustOnFirstUse(t *testing.T) {
 	}
 	other.Confirm = func(q string) bool {
 		asked++
-		if !strings.Contains(q, "entries:    0") || !strings.Contains(q, "me@test.invalid") {
+		if !strings.Contains(q, "entries: 0") || !strings.Contains(q, "me@test.invalid") || !strings.Contains(q, "your key") {
 			t.Errorf("question lacks details: %s", q)
 		}
 		return true

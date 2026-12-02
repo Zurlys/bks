@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Zurlys/bks/internal/display"
 	"github.com/Zurlys/bks/internal/gpg"
 	"github.com/Zurlys/bks/internal/macos"
 	"github.com/Zurlys/bks/internal/store"
@@ -32,7 +33,9 @@ func ttyUI() (*ui, func(), error) {
 	return &ui{in: bufio.NewReader(tty), out: tty}, func() { tty.Close() }, nil
 }
 
-func (u *ui) say(format string, a ...any) { fmt.Fprintf(u.out, format, a...) }
+// say prints to the terminal; names and paths in it may come from the sync
+// folder, so control characters are made visible.
+func (u *ui) say(format string, a ...any) { fmt.Fprint(u.out, display.Text(fmt.Sprintf(format, a...))) }
 
 // ask prints prompt and returns the trimmed answer, or def when empty.
 func (u *ui) ask(prompt, def string) (string, error) {

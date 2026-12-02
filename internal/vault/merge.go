@@ -3,6 +3,7 @@ package vault
 import (
 	"bytes"
 	"crypto/rand"
+	"time"
 )
 
 // NewSecret returns a fresh random unlock secret.
@@ -10,6 +11,37 @@ func NewSecret() ([]byte, error) {
 	u := make([]byte, secretLen)
 	_, err := rand.Read(u)
 	return u, err
+}
+
+// MaxFuture is how far ahead of this Mac's clock a change may be dated.
+// Later dates come from a badly wrong clock or a crafted copy: they would
+// win every merge for years, and an edit dated after them would not fit
+// in the file format (year 9999 at most).
+const MaxFuture = 24 * time.Hour
+
+// ClampFuture re-dates entries and deletions dated more than MaxFuture
+// after now to now, so they stop outranking later edits. It returns how
+// many it re-dated.
+func (v *Vault) ClampFuture(now time.Time) int {
+	limit, now := now.Add(MaxFuture), now.UTC()
+	n := 0
+	for i := range v.Entries {
+		e := &v.Entries[i]
+		if e.Updated.After(limit) {
+			e.Updated = now
+			if e.Created.After(now) {
+				e.Created = now
+			}
+			n++
+		}
+	}
+	for i := range v.Tombstones {
+		if v.Tombstones[i].Deleted.After(limit) {
+			v.Tombstones[i].Deleted = now
+			n++
+		}
+	}
+	return n
 }
 
 // Merge combines a (this Mac's view) with b, another copy of the same vault

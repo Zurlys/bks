@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Zurlys/bks/internal/gpg"
 	"github.com/Zurlys/bks/internal/gpgtest"
 	"github.com/Zurlys/bks/internal/vault"
 )
@@ -315,12 +316,179 @@ func TestTwoRotationsWhileAway(t *testing.T) {
 func TestForgedSaysHowToRetrust(t *testing.T) {
 	e := newEnv(t)
 	sess := e.init(t)
+	add(t, e.s, sess, "GitLab")
 	forged, _ := vault.New(sess.Vault.Recipients, time.Now())
 	pt, _ := forged.Marshal()
 	ct, _ := e.s.BKS.Encrypt(ctx, pt, []string{e.key.Subkey}, forged.Passphrase())
 	os.WriteFile(e.s.VaultPath, ct, 0o600)
 	_, err := e.s.UnlockGPG(ctx)
-	if !errors.Is(err, ErrForged) || !strings.Contains(err.Error(), "device.json") {
+	if !errors.Is(err, ErrForged) {
 		t.Fatalf("got %v", err)
+	}
+	// The safe way first: put the last good copy back. Re-trusting comes
+	// last, with what to check.
+	msg := err.Error()
+	restore, retrust := strings.Index(msg, "cp "), strings.Index(msg, "device.json")
+	if restore < 0 || retrust < 0 || restore > retrust || !strings.Contains(msg, "answer no unless you know every one") {
+		t.Fatalf("message: %s", msg)
+	}
+	// Following it works: the last good copy opens with the existing pin.
+	lg, _ := os.ReadFile(e.s.lastGoodPath())
+	os.WriteFile(e.s.VaultPath, lg, 0o600)
+	got, err := e.s.UnlockGPG(ctx)
+	if err != nil || len(got.Vault.Entries) != 1 {
+		t.Fatalf("after restoring the last good copy: %v", err)
+	}
+}
+
+// stranger makes a key in a keyring of its own and returns it as a
+// recipient whose label pretends to be someone else.
+func stranger(t *testing.T, label string) vault.Recipient {
+	t.Helper()
+	home := gpgtest.Home(t)
+	k := gpgtest.NewKey(t, home, "stranger@test.invalid", "")
+	pub, err := (gpg.GPG{Home: home}).ExportPublic(ctx, k.Primary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return vault.Recipient{Label: label, Subkey: k.Subkey, PubKey: string(pub)}
+}
+
+// The trust question shows each recipient's own key, not the label a forger
+// chose, and says which keys the user does not have.
+func TestTrustQuestionShowsRealKeys(t *testing.T) {
+	e := newEnv(t)
+	sess := e.init(t)
+	sess.Vault.Recipients = append(sess.Vault.Recipients, stranger(t, "me@test.invalid (backup)"))
+	if err := e.s.Save(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	b := secondMac(t, e)
+	asked := ""
+	b.Confirm = func(q string) bool { asked = q; return false }
+	if _, err := b.UnlockGPG(ctx); !errors.Is(err, ErrNotTrusted) {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"stranger@test.invalid", "NOT in your GPG keyring", "your key", groupHex(e.key.Subkey)} {
+		if !strings.Contains(asked, want) {
+			t.Fatalf("question lacks %q:\n%s", want, asked)
+		}
+	}
+	if strings.Contains(asked, "(backup)") {
+		t.Fatalf("question shows the label instead of the key's user ID:\n%s", asked)
+	}
+}
+
+// Re-trusting after removing device.json warns when the file is not the
+// vault this Mac had.
+func TestRetrustWarnsWhenLastGoodDiffers(t *testing.T) {
+	e := newEnv(t)
+	sess := e.init(t)
+	forged, _ := vault.New(sess.Vault.Recipients, time.Now())
+	pt, _ := forged.Marshal()
+	ct, _ := e.s.BKS.Encrypt(ctx, pt, []string{e.key.Subkey}, forged.Passphrase())
+	os.WriteFile(e.s.VaultPath, ct, 0o600)
+	os.Remove(e.s.devicePath())
+	asked := ""
+	e.s.Confirm = func(q string) bool { asked = q; return false }
+	if _, err := e.s.UnlockGPG(ctx); !errors.Is(err, ErrNotTrusted) {
+		t.Fatal(err)
+	}
+	if !strings.Contains(asked, "WARNING: this Mac's last good copy") {
+		t.Fatalf("no warning:\n%s", asked)
+	}
+}
+
+// The rotation question lists recipients added since this Mac's copy.
+func TestRotationQuestionShowsChanges(t *testing.T) {
+	e := newEnv(t)
+	sess := e.init(t)
+	b := secondMac(t, e)
+	mustUnlock(t, b)
+	sess.Vault.Recipients = append(sess.Vault.Recipients, stranger(t, "looks harmless"))
+	if _, err := e.s.Rotate(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	asked := ""
+	b.Confirm = func(q string) bool { asked = q; return false }
+	if _, err := b.UnlockGPG(ctx); !errors.Is(err, ErrNotTrusted) {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"added since this Mac's last copy", "stranger@test.invalid", "NOT in your GPG keyring", "entries: 0 (this Mac's last copy: 0)"} {
+		if !strings.Contains(asked, want) {
+			t.Fatalf("question lacks %q:\n%s", want, asked)
+		}
+	}
+}
+
+// A copy dated far in the future is re-dated, so it cannot outrank later
+// edits for years, and editing that entry still saves.
+func TestFutureDatedCopyRedated(t *testing.T) {
+	e := newEnv(t)
+	sess := e.init(t)
+	add(t, e.s, sess, "Bank")
+	id := sess.Vault.Entries[0].ID
+	evil := *sess.Vault
+	evil.Entries = []vault.Entry{sess.Vault.Entries[0]}
+	planted, _ := vault.NewSecret()
+	evil.Entries[0].Password = vault.PassphraseFor(planted) // random: no fixed password in tests
+	evil.Entries[0].Updated = time.Date(9999, 12, 31, 23, 59, 59, 999000000, time.UTC)
+	evil.Tombstones = []vault.Tombstone{{ID: "01OTHER", Deleted: time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)}}
+	pt, _ := evil.Marshal()
+	ct, err := e.s.BKS.Encrypt(ctx, pt, []string{e.key.Subkey}, evil.Passphrase())
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(e.dir, "vault 2.gpg"), ct, 0o600)
+	var warnings []string
+	e.s.Warn = func(m string) { warnings = append(warnings, m) }
+	got, err := e.s.UnlockWithSecret(ctx, sess.Vault.UnlockSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(warnings, "\n"), "2 entries or deletions dated more than a day in the future") {
+		t.Fatalf("warnings: %q", warnings)
+	}
+	if u := got.Vault.Get(id).Updated; u.After(time.Now().Add(time.Minute)) {
+		t.Fatalf("still dated %v", u)
+	}
+	mine, _ := vault.NewSecret()
+	if _, err := got.Vault.Update(id, vault.Entry{Title: "Bank", Password: vault.PassphraseFor(mine)}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.Save(ctx, got); err != nil {
+		t.Fatalf("saving after the edit: %v", err)
+	}
+	if again := mustUnlock(t, e.s); again.Vault.Get(id).Password != vault.PassphraseFor(mine) {
+		t.Fatalf("the edit did not win: %q", again.Vault.Get(id).Password)
+	}
+}
+
+// A planted conflict copy that is not even encrypted is ignored as forged,
+// never shown as "written by a newer bks".
+func TestPlantedConflictCopyIgnored(t *testing.T) {
+	e := newEnv(t)
+	sess := e.init(t)
+	add(t, e.s, sess, "GitLab")
+	planted := filepath.Join(e.dir, "vault 2.gpg")
+	other := strings.Repeat("A", 43) + "="
+	if err := os.WriteFile(planted, plainMessage(t, e.userHome, `{"format":99,"unlock_secret":"`+other+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var warnings []string
+	e.s.Warn = func(m string) { warnings = append(warnings, m) }
+	got, err := e.s.UnlockWithSecret(ctx, sess.Vault.UnlockSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Vault.Entries) != 1 {
+		t.Fatalf("entries: %d, want 1", len(got.Vault.Entries))
+	}
+	w := strings.Join(warnings, "\n")
+	if !strings.Contains(w, "ignoring vault 2.gpg") || strings.Contains(w, "newer bks") {
+		t.Fatalf("warnings: %q", w)
+	}
+	if _, err := os.Stat(planted); err != nil {
+		t.Fatalf("the ignored file must stay: %v", err)
 	}
 }

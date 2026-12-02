@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Zurlys/bks/internal/display"
 	"github.com/Zurlys/bks/internal/vault"
 )
 
@@ -74,12 +75,18 @@ func (s *Store) openCopy(ctx context.Context, data []byte, v *vault.Vault) (*vau
 		if err != nil {
 			continue
 		}
-		o, err := vault.Parse(pt)
+		// The secret first, as in open: a planted copy (it need not even
+		// be encrypted) never gets to show its own error messages.
+		head, err := vault.ParseHead(pt)
 		if err != nil {
 			return nil, false, err
 		}
-		if subtle.ConstantTimeCompare([]byte(o.Passphrase()), []byte(pass)) != 1 {
+		if subtle.ConstantTimeCompare([]byte(vault.PassphraseFor(head.UnlockSecret)), []byte(pass)) != 1 {
 			return nil, false, ErrForged
+		}
+		o, err := vault.Parse(pt)
+		if err != nil {
+			return nil, false, err
 		}
 		return o, i == 0, nil
 	}
@@ -92,6 +99,7 @@ func (s *Store) mergeCopies(ctx context.Context, sess *Session, ct []byte) bool 
 	changed := false
 	if lg, err := os.ReadFile(s.lastGoodPath()); err == nil && !bytes.Equal(lg, ct) {
 		if o, union, err := s.openCopy(ctx, lg, sess.Vault); err == nil {
+			s.clampFuture(o, "this Mac's last good copy")
 			if m, ch := vault.Merge(sess.Vault, o, union); ch {
 				*sess.Vault = *m
 				changed = true
@@ -109,11 +117,18 @@ func (s *Store) mergeCopies(ctx context.Context, sess *Session, ct []byte) bool 
 			s.warn("ignoring %s: %v", filepath.Base(p), err)
 			continue
 		}
+		s.clampFuture(o, filepath.Base(p))
 		m, ch := vault.Merge(sess.Vault, o, union)
 		*sess.Vault = *m
 		changed = changed || ch
 		sess.conflicts = append(sess.conflicts, p)
 		s.warn("merged the sync-conflict copy %s; it is removed after saving", filepath.Base(p))
+		if ch && !union {
+			// Made before the unlock secret last changed: whoever was
+			// removed then may still have written it.
+			s.warn("%s was made before the vault's unlock secret last changed (a recipient was removed since), "+
+				"and it changed or deleted entries: check them if you did not expect that", filepath.Base(p))
+		}
 	}
 	return changed || len(sess.conflicts) > 0
 }
@@ -224,4 +239,89 @@ func MoveState(from, to string) error {
 		moved = append(moved, name)
 	}
 	return nil
+}
+
+// clampFuture re-dates changes in v dated far in the future (see
+// vault.MaxFuture) and says so. It reports whether any were.
+func (s *Store) clampFuture(v *vault.Vault, what string) bool {
+	n := v.ClampFuture(s.Now())
+	if n > 0 {
+		s.warn("%s had %d entries or deletions dated more than a day in the future; they are re-dated to now", what, n)
+	}
+	return n > 0
+}
+
+// describeRecipients lists who can open v, one line each: the user ID and
+// subkey from the recipient's own public key (not the label, which is
+// free text), and whether that key is the user's own or at least in their
+// keyring.
+func (s *Store) describeRecipients(ctx context.Context, rs []vault.Recipient) string {
+	mine := map[string]bool{}
+	if keys, err := s.User.SecretKeys(ctx); err == nil {
+		for _, k := range keys {
+			if k.SecretHere() {
+				mine[k.Fingerprint] = true
+			}
+		}
+	}
+	var b strings.Builder
+	for _, r := range rs {
+		uid, found := r.Label, false
+		if keys, err := s.BKS.ShowKeys(ctx, []byte(r.PubKey)); err == nil {
+			for _, k := range keys {
+				if k.Fingerprint == r.Subkey {
+					uid, found = k.UID, true
+				}
+			}
+		}
+		where := "NOT in your GPG keyring: answer no unless you know this key"
+		switch {
+		case !found:
+			where = "its public key does not contain this subkey: answer no"
+		case mine[r.Subkey]:
+			where = "your key (its secret part is on this Mac or its card)"
+		default:
+			if _, err := s.User.Key(ctx, r.Subkey); err == nil {
+				where = "in your GPG keyring"
+			}
+		}
+		fmt.Fprintf(&b, "    %s\n      subkey %s: %s\n", display.Line(uid), groupHex(r.Subkey), where)
+	}
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// recipientChanges lists recipients added and removed compared with this
+// Mac's last copy.
+func recipientChanges(before, now []vault.Recipient) string {
+	had, has := map[string]bool{}, map[string]bool{}
+	for _, r := range before {
+		had[r.Subkey] = true
+	}
+	for _, r := range now {
+		has[r.Subkey] = true
+	}
+	var out string
+	for _, r := range now {
+		if !had[r.Subkey] {
+			out += "\n  added since this Mac's last copy: subkey " + groupHex(r.Subkey)
+		}
+	}
+	for _, r := range before {
+		if !has[r.Subkey] {
+			out += "\n  removed since this Mac's last copy: " + display.Line(r.Label) + ", subkey " + groupHex(r.Subkey)
+		}
+	}
+	return out
+}
+
+// groupHex writes a fingerprint in groups of four, as gpg shows it.
+func groupHex(fpr string) string {
+	var b strings.Builder
+	for i, r := range fpr {
+		if i > 0 && i%4 == 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteRune(r)
+	}
+	return display.Line(b.String())
 }

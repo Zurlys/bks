@@ -11,6 +11,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/Zurlys/bks/internal/display"
 	"github.com/Zurlys/bks/internal/gpg"
 	"github.com/Zurlys/bks/internal/macos"
 	"github.com/Zurlys/bks/internal/store"
@@ -119,8 +120,14 @@ func newStore(v vaults.Vault) (*store.Store, error) {
 		return nil, err
 	}
 	s.Confirm = askConfirm
-	s.Warn = func(m string) { fmt.Fprintln(os.Stderr, "bks: warning:", m) }
+	s.Warn = warnTo(os.Stderr)
 	return s, nil
+}
+
+// warnTo prints the store's warnings. They can name files planted in the
+// sync folder, so control characters are made visible.
+func warnTo(w io.Writer) func(string) {
+	return func(m string) { fmt.Fprintln(w, "bks: warning:", display.Text(m)) }
 }
 
 // askConfirm asks a yes/no question on the terminal; tests replace it.

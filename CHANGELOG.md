@@ -4,6 +4,15 @@ All notable changes to bks. The format follows [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+### Security
+
+- A vault's unlock secret is checked against this Mac's pin before anything else in the file is read. A file planted in the sync folder is now refused as forged, instead of first claiming to come from a newer bks or showing text of its own in an error.
+- Text from vaults, imports, file names and gpg is shown with control characters made visible (`^[`, `<U+202E>`), so it cannot drive the terminal: no escape sequences, window titles or clipboard writes from an entry, a recipient label or a planted file name.
+- When a vault is refused as forged, bks first says how to put this Mac's last good copy back; trusting the file anew comes last, with what to check.
+- The trust and rotation questions show each recipient's own key (user ID and subkey from the key, not the vault's label) and whether it is your key, in your keyring, or unknown. A rotation also lists recipients added or removed since this Mac's copy, and trusting a file that this Mac's last good copy does not match warns first.
+- Entries and deletions dated more than a day in the future, from a wrong clock or a crafted copy, are re-dated to now: they could otherwise outrank every later edit, and editing such an entry made saving fail. bks also warns when a copy from before the last unlock-secret change altered entries.
+- Release workflow: the signing job uses no Go build cache and never runs what it builds. The built binaries are checked in a job without secrets, the release publishes exactly the archives the signing job reported, and the Homebrew tap is updated in a job of its own.
+
 ## [1.0.1] - 2026-11-29
 
 bks itself is unchanged from 1.0.0: this release is about installing and upgrading it with Homebrew.

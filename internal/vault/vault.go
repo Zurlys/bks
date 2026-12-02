@@ -31,6 +31,9 @@ const secretLen = 32
 // Each one also lets an older copy of the vault be merged (see SECURITY.md).
 const keepSecrets = 3
 
+// KeepSecrets is how many previous unlock secrets a vault keeps.
+const KeepSecrets = keepSecrets
+
 // ErrNewerFormat: the vault was written by a newer bks.
 var ErrNewerFormat = errors.New("this vault was written by a newer bks: upgrade bks to open it")
 
@@ -150,7 +153,7 @@ func (v *Vault) Validate() error {
 			return fmt.Errorf("invalid recipient %q", r.Label)
 		}
 		if seen[r.Subkey] {
-			return fmt.Errorf("duplicate recipient %s", r.Subkey)
+			return fmt.Errorf("duplicate recipient %q", r.Subkey)
 		}
 		seen[r.Subkey] = true
 	}
@@ -161,7 +164,7 @@ func (v *Vault) Validate() error {
 		}
 		ids[e.ID] = true
 		if strings.TrimSpace(e.Title) == "" {
-			return fmt.Errorf("entry %s has no title", e.ID)
+			return fmt.Errorf("entry %q has no title", e.ID)
 		}
 		if e.OTP != "" {
 			if err := checkOTP(e.OTP); err != nil {
@@ -205,6 +208,45 @@ func Parse(b []byte) (*Vault, error) {
 		v.Entries = []Entry{}
 	}
 	return &v, v.Validate()
+}
+
+// Head is what is checked of a decrypted vault before anything else in it
+// is parsed, validated, trusted or shown: its unlock secrets.
+type Head struct {
+	UnlockSecret      []byte
+	PrevUnlockSecrets [][]byte
+}
+
+// ParseHead reads only the unlock secrets of a decrypted vault, so they can
+// be checked against this Mac's pin first: a file planted in the sync
+// folder, which need not even be encrypted, then never gets to show its
+// own error messages. Its errors never quote the vault.
+func ParseHead(b []byte) (Head, error) {
+	var h struct {
+		Format       int      `json:"format"`
+		UnlockSecret []byte   `json:"unlock_secret"`
+		Prev         [][]byte `json:"prev_unlock_secrets"`
+		PrevV1       []byte   `json:"prev_unlock_secret"` // format 1
+	}
+	if err := json.Unmarshal(b, &h); err != nil {
+		return Head{}, errors.New("vault is not valid JSON")
+	}
+	if len(h.UnlockSecret) != secretLen {
+		return Head{}, errors.New("vault has no valid unlock secret")
+	}
+	prev := h.Prev
+	if h.Format == 1 && len(h.PrevV1) > 0 {
+		prev = [][]byte{h.PrevV1}
+	}
+	if len(prev) > keepSecrets {
+		return Head{}, errors.New("vault keeps too many previous unlock secrets")
+	}
+	for _, p := range prev {
+		if len(p) != secretLen {
+			return Head{}, errors.New("vault has an invalid previous unlock secret")
+		}
+	}
+	return Head{UnlockSecret: h.UnlockSecret, PrevUnlockSecrets: prev}, nil
 }
 
 // Rotate replaces the unlock secret with u, keeping the old one first in

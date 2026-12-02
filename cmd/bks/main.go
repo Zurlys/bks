@@ -17,6 +17,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/Zurlys/bks/internal/clipboard"
+	"github.com/Zurlys/bks/internal/display"
 	"github.com/Zurlys/bks/internal/gen"
 	"github.com/Zurlys/bks/internal/macos"
 	"github.com/Zurlys/bks/internal/otp"
@@ -77,7 +78,7 @@ func (e exitError) Error() string { return e.err.Error() }
 func main() {
 	harden()
 	if err := run(context.Background(), os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "bks:", err)
+		fmt.Fprintln(os.Stderr, errorLine(err))
 		var ee exitError
 		if errors.As(err, &ee) {
 			os.Exit(ee.code)
@@ -85,6 +86,10 @@ func main() {
 		os.Exit(1)
 	}
 }
+
+// errorLine is how a failed command reports err. Errors can quote vault
+// content or file names, so control characters are made visible.
+func errorLine(err error) string { return "bks: " + display.Text(err.Error()) }
 
 func run(ctx context.Context, args []string) error {
 	args, sel, err := takeVaultFlag(args)
@@ -389,7 +394,7 @@ func pickOne(v *vault.Vault, query string, keep func(*vault.Entry) bool) (*vault
 			fmt.Fprintf(&b, "\n  … and %d more", len(matches)-10)
 			break
 		}
-		fmt.Fprintf(&b, "\n  %s  %s", m.Title, m.Username)
+		fmt.Fprintf(&b, "\n  %s  %s", display.Line(m.Title), display.Line(m.Username))
 	}
 	return nil, exitError{2, errors.New(b.String())}
 }
@@ -420,7 +425,7 @@ func printOTP(ctx context.Context, s *store.Store, query string) error {
 	now := time.Now()
 	left := t.Remaining(now)
 	fmt.Println(t.Code(now))
-	msg := fmt.Sprintf("%s: valid %ds more", e.Title, int(left.Seconds()+0.5))
+	msg := fmt.Sprintf("%s: valid %ds more", display.Line(e.Title), int(left.Seconds()+0.5))
 	if left <= 5*time.Second {
 		msg += ", next: " + t.Code(now.Add(left))
 	}
@@ -470,7 +475,7 @@ func cmdList(ctx context.Context, s *store.Store, args []string) error {
 		if e.OTP != "" {
 			otp = "otp"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", e.Title, e.Username, strings.TrimSpace(tags), otp)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", display.Line(e.Title), display.Line(e.Username), display.Line(strings.TrimSpace(tags)), otp)
 	}
 	return tw.Flush()
 }
@@ -492,7 +497,7 @@ func cmdRecipients(ctx context.Context, s *store.Store, args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "added recipient %s (subkey %s)\n", r.Label, r.Subkey)
+		fmt.Fprintf(os.Stderr, "added recipient %s (subkey %s)\n", display.Line(r.Label), r.Subkey)
 		return printRecipients(ctx, s, sess.Vault)
 	}
 	if args[0] == "remove" && len(args) == 2 {
@@ -504,7 +509,7 @@ func cmdRecipients(ctx context.Context, s *store.Store, args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "removed recipient %s (subkey %s) and rotated the unlock secret\n", r.Label, r.Subkey)
+		fmt.Fprintf(os.Stderr, "removed recipient %s (subkey %s) and rotated the unlock secret\n", display.Line(r.Label), display.Line(r.Subkey))
 		fmt.Fprintln(os.Stderr, "other Macs will ask once to accept the rotation; old copies (backups, git history) still open with the removed key")
 		reenrollTouchID(ctx, s, sess, touch)
 		return printRecipients(ctx, s, sess.Vault)
@@ -543,7 +548,7 @@ func printRecipients(ctx context.Context, s *store.Store, v *vault.Vault) error 
 				note = "passphrase saved in macOS Keychain: GPG unlock will not ask"
 			}
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.Label, r.Subkey, expires, note)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", display.Line(r.Label), display.Line(r.Subkey), expires, note)
 	}
 	return tw.Flush()
 }
@@ -555,7 +560,7 @@ func confirm(question string) bool {
 		return false
 	}
 	defer tty.Close()
-	fmt.Fprintf(tty, "%s [y/N] ", question)
+	fmt.Fprintf(tty, "%s [y/N] ", display.Text(question))
 	line, _ := bufio.NewReader(tty).ReadString('\n')
 	return strings.EqualFold(strings.TrimSpace(line), "y") || strings.EqualFold(strings.TrimSpace(line), "yes")
 }

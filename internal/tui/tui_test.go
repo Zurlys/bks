@@ -694,3 +694,49 @@ func TestPreviousPasswordsInDetail(t *testing.T) {
 		t.Fatal("enter on the previous row did not copy the previous password")
 	}
 }
+
+// Text from a synced or imported vault is shown, never obeyed: escape
+// sequences (window title, OSC 52 clipboard, screen clearing, cursor
+// queries) and newlines in single-line fields come out as visible text.
+func TestHostileTextShownNotObeyed(t *testing.T) {
+	const esc = "\x1b]0;title\a\x1b]52;c;cHduZWQ=\a\x1b[2J\x1b[6n"
+	h := newHarness(t, func(o *Options) {
+		if _, err := o.Vault.Add(vault.Entry{Title: "!" + esc + strings.Repeat("\n", 40), Username: "u" + esc,
+			Tags: []string{"t" + esc}, Notes: "n" + esc + "\nsecond" + esc,
+			Fields: []vault.Field{{Name: "f" + esc, Value: "v" + esc}}}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	h.key(tea.KeyTab) // detail pane of the first entry, the hostile one
+	v := h.m.View()
+	for _, seq := range []string{"\x1b]", "\a", "\x1b[2J", "\x1b[6n"} {
+		if strings.Contains(v, seq) {
+			t.Fatalf("the view emits %q", seq)
+		}
+	}
+	if !strings.Contains(stripANSI(v), "^[]0;title^G") {
+		t.Fatalf("the escape sequence should be shown as text:\n%s", stripANSI(v))
+	}
+	if n := strings.Count(v, "\n") + 1; n > 30 {
+		t.Fatalf("the view is %d lines tall for a 30-line terminal", n)
+	}
+	// text only the detail pane shows: the tag, the field name, notes
+	for _, want := range []string{"#t^[]0;title^G", "f^[]0;ti", "v^[]0;title^G", "second^[]0;title^G"} {
+		if !strings.Contains(stripANSI(v), want) {
+			t.Fatalf("detail pane lacks %q:\n%s", want, stripANSI(v))
+		}
+	}
+	h.send(tea.KeyMsg{Type: tea.KeyCtrlE}) // the edit form loads the same values
+	v = h.m.View()
+	if h.m.focus != focusForm {
+		t.Fatal("ctrl-e should open the form")
+	}
+	for _, seq := range []string{"\x1b]", "\a", "\x1b[2J", "\x1b[6n"} {
+		if strings.Contains(v, seq) {
+			t.Fatalf("the form emits %q", seq)
+		}
+	}
+	if n := strings.Count(v, "\n") + 1; n > 30 {
+		t.Fatalf("the form is %d lines tall for a 30-line terminal", n)
+	}
+}

@@ -230,23 +230,34 @@ func (s *Store) readVault() (ct []byte, readOnly bool, err error) {
 }
 
 // open checks a decrypted vault before anything from it is trusted: the
-// unlock secret inside must match this Mac's pin. Only then are the
+// unlock secret inside must match this Mac's pin. That is checked first,
+// from the unlock secrets alone, so a planted file cannot reach parsing,
+// validation or any message built from its content. Only then are the
 // recipients' public keys imported.
 func (s *Store) open(ctx context.Context, ct, pt []byte, passUsed string, readOnly bool) (*Session, error) {
+	head, err := vault.ParseHead(pt)
+	if err != nil {
+		return nil, err
+	}
+	if passUsed != "" && subtle.ConstantTimeCompare([]byte(passUsed), []byte(vault.PassphraseFor(head.UnlockSecret))) != 1 {
+		return nil, ErrForged
+	}
+	state, err := s.pinState(head)
+	if err != nil {
+		return nil, err
+	}
 	v, err := vault.Parse(pt)
 	if err != nil {
 		return nil, err
 	}
-	if passUsed != "" && subtle.ConstantTimeCompare([]byte(passUsed), []byte(v.Passphrase())) != 1 {
-		return nil, ErrForged
-	}
-	if err := s.checkPin(v); err != nil {
+	if err := s.confirmPin(ctx, v, state); err != nil {
 		return nil, err
 	}
 	if err := s.prepareKeyring(ctx, v); err != nil {
 		return nil, err
 	}
 	refreshed := !readOnly && s.refreshRecipients(ctx, v)
+	redated := s.clampFuture(v, "the vault")
 	if _, err := s.checkRecipients(ctx, v, true); err != nil {
 		s.warn("%v", err) // an expired key: saving will fail until it is extended
 	}
@@ -254,7 +265,7 @@ func (s *Store) open(ctx context.Context, ct, pt []byte, passUsed string, readOn
 	if readOnly {
 		return sess, nil
 	}
-	if s.mergeCopies(ctx, sess, ct) || refreshed {
+	if s.mergeCopies(ctx, sess, ct) || refreshed || redated {
 		if err := s.Save(ctx, sess); err != nil {
 			s.warn("merged changes from other copies but could not save them yet: %v", err)
 		}
@@ -264,49 +275,104 @@ func (s *Store) open(ctx context.Context, ct, pt []byte, passUsed string, readOn
 	return sess, nil
 }
 
-func (s *Store) checkPin(v *vault.Vault) error {
+// pin is how a vault's unlock secrets relate to this Mac's pin.
+type pin int
+
+const (
+	pinMatches  pin = iota // the pinned secret
+	pinFirstUse            // nothing pinned yet: ask to trust
+	pinRotated             // rotated on another Mac from the pinned secret: ask to accept
+)
+
+// pinState compares a vault's unlock secrets with this Mac's pin. Any other
+// secret is a forged or foreign vault.
+func (s *Store) pinState(h vault.Head) (pin, error) {
 	d, err := s.loadDevice()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if d.Pin == "" {
-		labels := make([]string, len(v.Recipients))
-		for i, r := range v.Recipients {
-			labels[i] = r.Label
-		}
-		q := fmt.Sprintf("First unlock of %s on this Mac:\n  entries:    %d\n  recipients: %s\nTrust this vault and pin it to this Mac?",
-			s.VaultPath, len(v.Entries), strings.Join(labels, "; "))
-		if s.Confirm == nil || !s.Confirm(q) {
-			return ErrNotTrusted
-		}
-		return s.saveDevice(device{Pin: v.Pin()})
+		return pinFirstUse, nil
 	}
-	if subtle.ConstantTimeCompare([]byte(d.Pin), []byte(v.Pin())) == 1 {
-		return nil
+	if subtle.ConstantTimeCompare([]byte(d.Pin), []byte(vault.PinFor(h.UnlockSecret))) == 1 {
+		return pinMatches, nil
 	}
 	// The secret was rotated on another Mac: accept it only if the vault
 	// proves it knew our pinned secret, and only after asking.
 	known := false
-	for _, p := range v.PrevUnlockSecrets {
+	for _, p := range h.PrevUnlockSecrets {
 		known = known || subtle.ConstantTimeCompare([]byte(d.Pin), []byte(vault.PinFor(p))) == 1
 	}
 	if known {
-		labels := make([]string, len(v.Recipients))
-		for i, r := range v.Recipients {
-			labels[i] = r.Label
+		return pinRotated, nil
+	}
+	return 0, s.forgedError()
+}
+
+// forgedError says what to do about a vault this Mac's pin refuses. First
+// the safe way: put this Mac's last good copy back. Trusting the file anew
+// comes last, with what to check, since that is what a forger wants.
+func (s *Store) forgedError() error {
+	msg := ErrForged.Error() + "."
+	if _, err := os.Stat(s.lastGoodPath()); err == nil {
+		msg += fmt.Sprintf("\nUnless you changed this vault on another Mac, someone replaced the file. "+
+			"Set it aside and put this Mac's last good copy back:\n  mv %q %q && cp %q %q",
+			s.VaultPath, s.VaultPath+".refused", s.lastGoodPath(), s.VaultPath)
+	}
+	msg += fmt.Sprintf("\nOnly if its unlock secret was changed on another Mac more than %d times while this Mac was away: "+
+		"remove %s and unlock with your GPG key. bks then asks whether to trust the file and shows each recipient's key: "+
+		"answer no unless you know every one. Then enrol Touch ID again.", vault.KeepSecrets, s.devicePath())
+	return &forgedErr{msg}
+}
+
+// forgedErr is ErrForged with instructions.
+type forgedErr struct{ msg string }
+
+func (e *forgedErr) Error() string        { return e.msg }
+func (e *forgedErr) Is(target error) bool { return target == ErrForged }
+
+// confirmPin asks to trust a vault on first use, or to accept a rotation,
+// and pins it.
+func (s *Store) confirmPin(ctx context.Context, v *vault.Vault, state pin) error {
+	if state == pinMatches {
+		return nil
+	}
+	d, err := s.loadDevice()
+	if err != nil {
+		return err
+	}
+	if s.Confirm == nil {
+		return ErrNotTrusted
+	}
+	if state == pinFirstUse {
+		q := fmt.Sprintf("First unlock of %s on this Mac:\n  entries: %d\n  recipients (who can open it):\n%s",
+			s.VaultPath, len(v.Entries), s.describeRecipients(ctx, v.Recipients))
+		if lg, err := os.ReadFile(s.lastGoodPath()); err == nil {
+			if _, _, err := s.openCopy(ctx, lg, v); err != nil {
+				q += "\n  WARNING: this Mac's last good copy of this vault does not open with this file's unlock secret: " +
+					"it is not the vault this Mac had. Unless you replaced that vault on purpose, answer no."
+			}
 		}
-		q := fmt.Sprintf("The vault's unlock secret was rotated on another Mac (recipients now: %s).\nAccept the rotation on this Mac?", strings.Join(labels, "; "))
-		if s.Confirm == nil || !s.Confirm(q) {
+		if !s.Confirm(q + "\nTrust this vault and pin it to this Mac?") {
 			return ErrNotTrusted
 		}
-		if d.TouchID != nil {
-			s.warn("Touch ID was set up for the old unlock secret and is now off on this Mac: run bks touchid enroll")
-		}
-		d.Pin, d.TouchID = v.Pin(), nil
-		return s.saveDevice(d)
+		return s.saveDevice(device{Pin: v.Pin()})
 	}
-	return fmt.Errorf("%w.\nIf you know this file is yours (its unlock secret was changed on another Mac more often than this Mac can follow), "+
-		"remove %s, unlock with your GPG key and confirm, then enrol Touch ID again", ErrForged, s.devicePath())
+	q := "The vault's unlock secret was rotated on another Mac.\n  recipients now (who can open it):\n" + s.describeRecipients(ctx, v.Recipients)
+	if lg, err := os.ReadFile(s.lastGoodPath()); err == nil {
+		if mine, _, err := s.openCopy(ctx, lg, v); err == nil {
+			q += recipientChanges(mine.Recipients, v.Recipients)
+			q += fmt.Sprintf("\n  entries: %d (this Mac's last copy: %d)", len(v.Entries), len(mine.Entries))
+		}
+	}
+	if !s.Confirm(q + "\nAccept the rotation on this Mac? Answer no if you did not rotate it.") {
+		return ErrNotTrusted
+	}
+	if d.TouchID != nil {
+		s.warn("Touch ID was set up for the old unlock secret and is now off on this Mac: run bks touchid enroll")
+	}
+	d.Pin, d.TouchID = v.Pin(), nil
+	return s.saveDevice(d)
 }
 
 // forgetPassphrases clears gpg-agent's cached passphrase for every message
@@ -440,6 +506,7 @@ func (s *Store) Save(ctx context.Context, sess *Session) error {
 		if err != nil {
 			return fmt.Errorf("%w; it no longer opens with this vault's unlock secret (rotated on another Mac?)", ErrChanged)
 		}
+		s.clampFuture(other, "the vault file")
 		merged, _ := vault.Merge(v, other, union)
 		*v = *merged
 	}
