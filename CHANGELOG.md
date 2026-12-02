@@ -4,6 +4,10 @@ All notable changes to bks. The format follows [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-02
+
+Security fixes from an audit; vaults and their format are unchanged. Upgrade with `brew upgrade --cask bks`.
+
 ### Security
 
 - A vault's unlock secret is checked against this Mac's pin before anything else in the file is read. A file planted in the sync folder is now refused as forged, instead of first claiming to come from a newer bks or showing text of its own in an error.
@@ -141,7 +145,8 @@ First public pre-release. Feedback and bug reports are very welcome; security is
 - Command line: `get`, `otp`, `ls`, `add`, `gen` (characters or EFF diceware), `recipients add/remove`, `rotate`, `touchid`, `version`.
 - 1Password import from `.1pux` exports, with a dry run that shows no secrets.
 
-[Unreleased]: https://github.com/Zurlys/bks/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/Zurlys/bks/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/Zurlys/bks/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/Zurlys/bks/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Zurlys/bks/compare/v0.1.0-beta.3...v1.0.0
 [0.1.0-beta.3]: https://github.com/Zurlys/bks/compare/v0.1.0-beta.2...v0.1.0-beta.3
