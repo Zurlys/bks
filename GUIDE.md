@@ -78,6 +78,7 @@ Best matches come first. `↑` `↓` move, `esc` clears the search (a second `es
 | `enter` | the password of the selected entry |
 | `ctrl-u` | the username |
 | `ctrl-o` | the current one-time code |
+| `ctrl-t`, then one of the above | the same, to your iPhone ([below](#to-your-iphone)) |
 
 For anything else, press `tab` to move into the entry's fields, choose one with `↑` `↓` and press `enter` to copy it. `r` shows a hidden value (password, secret field) for 10 seconds; long values wrap.
 
