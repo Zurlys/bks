@@ -164,10 +164,11 @@ jobs:
           scripts/check-release.sh "$GITHUB_REF_NAME" "$TEAM"
 
   # Publishes exactly the archives `build` made: their checksums come from
-  # build's job output, not from the artifact. Runs nothing that was built.
+  # build's job output, not from the artifact. Runs nothing that was built,
+  # so it needs no Mac: Linux runners are seldom short, macOS ones can be.
   publish:
     needs: [build, check]
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write     # create the GitHub release
@@ -191,7 +192,7 @@ jobs:
           want=$({ printf '%s\n' "$SUMS" | awk '{ print $2 }'; echo SHA256SUMS; } | sort)
           [ "$want" = "$(ls -A dist | sort)" ] || { echo "::error::dist/ does not hold exactly the files the build made"; ls -lA dist; exit 1; }
           printf '%s\n' "$SUMS" | cmp - dist/SHA256SUMS
-          (cd dist && shasum -a 256 -c SHA256SUMS)
+          (cd dist && sha256sum -c SHA256SUMS)
 
       - name: Release notes
         env:
@@ -224,7 +225,7 @@ jobs:
   tap:
     needs: [build, publish]
     if: needs.build.outputs.team != '' && !contains(github.ref_name, '-')
-    runs-on: macos-latest
+    runs-on: ubuntu-latest  # writes a text file and pushes it: no Mac needed
     timeout-minutes: 15
     environment: release
     steps:

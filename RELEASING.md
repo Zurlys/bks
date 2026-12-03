@@ -54,19 +54,20 @@ The **build** job runs after the tests pass and you approve the `release` enviro
 
 The **check** job has no secrets. It checks the archives against the build's checksums, then runs the binaries: the architectures, the version, the hardened runtime, the team's Developer ID signature with its timestamp, and that Apple knows the binaries as notarized.
 
-The **publish** job runs nothing that was built:
+The **publish** job runs nothing that was built, on a Linux runner (the build, check and test jobs need a Mac; GitHub's macOS runners are sometimes short, Linux ones seldom):
 
 1. Checks the archives against the build's checksums again.
 2. Creates a signed build-provenance attestation for the archives: anyone can run `gh attestation verify <archive> --repo Zurlys/bks` to prove it was built by this workflow from this tag.
 3. Publishes the GitHub release with the archives, the checksums and the notes: the changelog section, a link to all changes since the previous release, and install steps. From 1.0.0 on, a `-` in the tag makes it a pre-release.
 
-The **tap** job (signed stable releases only, after a second approval) updates the Homebrew tap from a fresh checkout; see Homebrew below.
+The **tap** job (signed stable releases only, after a second approval) updates the Homebrew tap from a fresh checkout, also on Linux; see Homebrew below.
 
 Locally, `scripts/build-release.sh vX.Y.Z` builds the same archives signed ad-hoc (output in `dist/`, which git ignores), `scripts/check-release.sh vX.Y.Z` checks them, and `scripts/release-notes.sh X.Y.Z` prints the notes.
 
 ## If something goes wrong
 
 - **The workflow failed before publishing:** fix it on `main`, then move the tag: `git tag -d vX && git push origin :refs/tags/vX`, re-tag, push again.
+- **A job was cancelled with "The job was not acquired by Runner of type hosted":** GitHub had no runner free (it happens with macOS runners) and nothing ran. Use the run's **Re-run failed jobs**: jobs that already passed, an approved `build` included, are not run or asked for again.
 - **Published, but the `tap` job failed or was rejected:** the release itself is fine. Re-run only the `tap` job (the run's **Re-run failed jobs**), or update the tap by hand (Homebrew below).
 - **A bad release was published:** don't reuse its version. Delete or edit the release text if needed, fix, and release the next version.
 
