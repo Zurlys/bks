@@ -4,6 +4,14 @@ All notable changes to bks. The format follows [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-03
+
+Send a password, username or one-time code to your iPhone when you need it there; everything else still stays on this Mac. Vaults and their format are unchanged. Upgrade with `brew upgrade --cask bks`.
+
+### Added
+
+- `ctrl-t` sends one copy to your iPhone through Universal Clipboard: `ctrl-t` `enter` the password, `ctrl-t` `u` the username, `ctrl-t` `o` the one-time code, and in an entry's fields `ctrl-t` `enter` the selected field. Any other key after `ctrl-t` cancels; every other copy still stays on this Mac.
+
 ## [1.0.2] - 2026-12-02
 
 Security fixes from an audit; vaults and their format are unchanged. Upgrade with `brew upgrade --cask bks`.
@@ -145,7 +153,8 @@ First public pre-release. Feedback and bug reports are very welcome; security is
 - Command line: `get`, `otp`, `ls`, `add`, `gen` (characters or EFF diceware), `recipients add/remove`, `rotate`, `touchid`, `version`.
 - 1Password import from `.1pux` exports, with a dry run that shows no secrets.
 
-[Unreleased]: https://github.com/Zurlys/bks/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/Zurlys/bks/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Zurlys/bks/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/Zurlys/bks/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/Zurlys/bks/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Zurlys/bks/compare/v0.1.0-beta.3...v1.0.0

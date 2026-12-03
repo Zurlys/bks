@@ -83,6 +83,12 @@ For anything else, press `tab` to move into the entry's fields, choose one with 
 
 Copies stay on this Mac — they don't go to your iPhone through Universal Clipboard and clipboard-history apps skip them — and the clipboard is cleared after 30 seconds, unless you copied something else in the meantime. The status line says what was copied and counts down.
 
+### To your iPhone
+
+Press `ctrl-t` first, then the key that would copy: `ctrl-t` `enter` shares the password, `ctrl-t` `u` the username, `ctrl-t` `o` the one-time code (`ctrl-u` and `ctrl-o` work too), and in the entry's fields `ctrl-t` `enter` shares the selected field. Any other key after `ctrl-t` cancels, and nothing leaves this Mac.
+
+The value goes through Universal Clipboard to your nearby Apple devices signed in to the same Apple Account (Handoff on, Wi-Fi and Bluetooth on); paste it on the iPhone as usual. bks clears it on this Mac after 30 seconds, but the other devices keep it a short while on their own.
+
 ## Add an entry
 
 ### In the UI
@@ -201,6 +207,7 @@ Locking closes the UI and restarts bks at the lock screen, so nothing decrypted 
 | `enter` | copy password |
 | `ctrl-u` | copy username |
 | `ctrl-o` | copy one-time code |
+| `ctrl-t`, then `enter` / `u` / `o` | share the password / username / one-time code with your iPhone ([Universal Clipboard](#to-your-iphone)) |
 | `tab` | go to the entry's fields |
 | `ctrl-n` | new entry |
 | `ctrl-e` | edit entry |
@@ -213,6 +220,7 @@ Locking closes the UI and restarts bks at the lock screen, so nothing decrypted 
 |---|---|
 | `↑` / `↓` | previous / next field (also `k` / `j`) |
 | `enter` | copy the field (the one-time row copies the current code) |
+| `ctrl-t`, `enter` | share the field with your iPhone |
 | `r` | reveal a hidden value for 10 seconds; press again to hide |
 | `e` | edit the entry |
 | `tab` / `esc` / `←` | back to the list |

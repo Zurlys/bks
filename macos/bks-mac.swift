@@ -168,11 +168,17 @@ func pasteboard() -> NSPasteboard {
     return NSPasteboard.general
 }
 
-func copyToPasteboard() {
+// copy keeps the text on this Mac; share lets Universal Clipboard take it
+// to the user's nearby Apple devices (iPhone, iPad, other Macs).
+func copyToPasteboard(shared: Bool) {
     guard let text = String(data: readStdin(), encoding: .utf8) else { fail(1, "stdin is not UTF-8") }
     let pb = pasteboard()
-    // This Mac only: no Universal Clipboard to iPhone or other Macs.
-    pb.prepareForNewContents(with: .currentHostOnly)
+    if shared {
+        pb.clearContents()
+    } else {
+        // This Mac only: no Universal Clipboard to iPhone or other Macs.
+        pb.prepareForNewContents(with: .currentHostOnly)
+    }
     guard pb.setString(text, forType: .string) else { fail(1, "could not write the pasteboard") }
     // nspasteboard.org markers: clipboard-history tools skip these.
     pb.setData(Data(), forType: concealed)
@@ -198,9 +204,10 @@ switch args.count > 1 ? args[1] : "" {
 case "enroll": enroll()
 case "unseal": unseal()
 case "watch": watch()
-case "copy": copyToPasteboard()
+case "copy": copyToPasteboard(shared: false)
+case "share": copyToPasteboard(shared: true)
 case "clear-if" where args.count == 3: clearIf(args[2])
 case "types": print((pasteboard().types ?? []).map(\.rawValue).joined(separator: "\n"))  // type names only, never contents
 case "version": print(version)
-default: fail(1, "usage: bks-mac enroll|unseal|watch|copy|clear-if <n>|types|version")
+default: fail(1, "usage: bks-mac enroll|unseal|watch|copy|share|clear-if <n>|types|version")
 }

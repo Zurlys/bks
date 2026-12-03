@@ -131,6 +131,8 @@ type Model struct {
 	sticky      bool // the status stays until the next key (errors)
 	copied      string
 	clearAt     time.Time
+	shared      bool // the last copy went to Universal Clipboard (ctrl-t)
+	sharing     bool // ctrl-t waits for the key that says what to share
 
 	lastInput time.Time
 	lastTick  time.Time
@@ -259,7 +261,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case focusConfirm:
 			return m.updateConfirm(msg)
 		}
+		if m.sharing {
+			m.sharing = false
+			return m.share(msg)
+		}
 		switch msg.String() {
+		case "ctrl+t":
+			// To the iPhone: the next key says what, as it would copy.
+			if m.current() != nil {
+				m.sharing, m.status = true, ""
+			}
+			return m, nil
 		case "ctrl+n":
 			return m.openForm(nil)
 		case "ctrl+e":
@@ -270,11 +282,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		case "ctrl+o":
-			m.copyOTP()
+			m.copyOTP(false)
 			return m, nil
 		case "ctrl+u":
 			if e := m.current(); e != nil {
-				m.copy("username", e.Username)
+				m.copy("username", e.Username, false)
 			}
 			return m, nil
 		case "ctrl+v":
@@ -311,7 +323,7 @@ func (m Model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.move(m.visible())
 	case "enter":
 		if e := m.current(); e != nil {
-			m.copy("password", e.Password)
+			m.copy("password", e.Password, false)
 		}
 	case "tab":
 		if m.current() != nil {
@@ -349,7 +361,7 @@ func (m Model) updateDetail(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		if m.row < len(rows) {
 			r := rows[m.row]
-			m.copy(r.label, r.copy())
+			m.copy(r.label, r.copy(), false)
 		}
 	case "r":
 		if m.row < len(rows) && rows[m.row].secret {
@@ -549,19 +561,50 @@ func (m *Model) saved(s string) {
 	m.say(s)
 }
 
-func (m *Model) copy(label, value string) {
+// share is the key after ctrl-t: what enter, ctrl-u and ctrl-o would copy
+// goes to Universal Clipboard instead (u and o work without ctrl too).
+// Any other key cancels, so nothing leaves this Mac by accident.
+func (m Model) share(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	e := m.current()
+	if e == nil {
+		return m, nil
+	}
+	switch msg.String() {
+	case "enter":
+		if m.focus != focusDetail {
+			m.copy("password", e.Password, true)
+		} else if rows := m.rows(); m.row < len(rows) {
+			m.copy(rows[m.row].label, rows[m.row].copy(), true)
+		}
+	case "u", "ctrl+u":
+		m.copy("username", e.Username, true)
+	case "o", "ctrl+o":
+		m.copyOTP(true)
+	default:
+		m.say("not shared")
+	}
+	return m, nil
+}
+
+// copy puts value on the clipboard: this Mac only, or with shared through
+// Universal Clipboard to the user's other Apple devices.
+func (m *Model) copy(label, value string, shared bool) {
 	if value == "" {
 		m.say("nothing to copy: " + label + " is empty")
 		return
 	}
-	if err := m.opt.Clipboard.Copy(value, m.clearing); err != nil {
+	put := m.opt.Clipboard.Copy
+	if shared {
+		put = m.opt.Clipboard.Share
+	}
+	if err := put(value, m.clearing); err != nil {
 		m.say("copy failed: " + err.Error())
 		return
 	}
-	m.copied, m.clearAt, m.status = label, m.opt.Now().Add(m.clearing), ""
+	m.copied, m.shared, m.clearAt, m.status = label, shared, m.opt.Now().Add(m.clearing), ""
 }
 
-func (m *Model) copyOTP() {
+func (m *Model) copyOTP(shared bool) {
 	e := m.current()
 	if e == nil {
 		return
@@ -575,7 +618,7 @@ func (m *Model) copyOTP() {
 		m.say("one-time code: " + err.Error())
 		return
 	}
-	m.copy("one-time code", t.Code(m.opt.Now()))
+	m.copy("one-time code", t.Code(m.opt.Now()), shared)
 }
 
 // row is one line of the detail pane.
@@ -688,6 +731,8 @@ func (m Model) View() string {
 	switch {
 	case m.status != "" && (m.sticky || now.Before(m.statusUntil)):
 		status = warn.Render(trunc(strings.ReplaceAll(m.status, "\n", " "), w-2)) // one line
+	case m.copied != "" && now.Before(m.clearAt) && m.shared:
+		status = okStyle.Render(trunc(fmt.Sprintf("✓ %s shared with your Apple devices · this Mac clears in %ds, they keep it a short while", m.copied, int(m.clearAt.Sub(now).Seconds()+0.5)), w-2))
 	case m.copied != "" && now.Before(m.clearAt):
 		where := " (this Mac only)"
 		if !m.opt.Concealed {
@@ -695,13 +740,13 @@ func (m Model) View() string {
 		}
 		status = okStyle.Render(trunc(fmt.Sprintf("✓ %s copied%s · clipboard clears in %ds", m.copied, where, int(m.clearAt.Sub(now).Seconds()+0.5)), w-2))
 	}
-	help := "enter copy password · ^o otp · ^u user · tab fields · ^n new · ^e edit · ^d delete · ^l lock · esc quit"
+	help := "enter copy password · ^o otp · ^u user · tab fields · ^n new · ^e edit · ^d delete · ^l lock · ^t to iPhone · esc quit"
 	if m.opt.CanSwitch {
 		help = strings.Replace(help, "^l lock", "^v vault · ^l lock", 1)
 	}
 	switch m.focus {
 	case focusDetail:
-		help = "↑↓ field · enter copy · r reveal · e edit · ^o otp · tab/esc back · ^l lock"
+		help = "↑↓ field · enter copy · r reveal · e edit · ^o otp · ^t to iPhone · tab/esc back · ^l lock"
 	case focusForm:
 		help = "^s save · tab/shift+tab field · ^g generate · ^r show secrets · esc cancel"
 	case focusConfirm:
@@ -709,6 +754,14 @@ func (m Model) View() string {
 			status = warn.Render(trunc(fmt.Sprintf("Delete %q? y to delete, any other key keeps it", e.Title), w-2))
 		}
 		help = "y delete · any other key cancels"
+	}
+	if m.sharing {
+		what := "password"
+		if rows := m.rows(); m.focus == focusDetail && m.row < len(rows) {
+			what = rows[m.row].label
+		}
+		status = warn.Render(trunc("Share with your iPhone and other Apple devices (Universal Clipboard)", w-2))
+		help = "enter " + what + " · u user · o otp · any other key cancels"
 	}
 	// The version stays at the bottom right; the key hints give way.
 	ver := m.opt.Version

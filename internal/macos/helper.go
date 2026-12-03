@@ -117,7 +117,18 @@ func (h Helper) Unseal(ctx context.Context, key, sealed string) ([]byte, error) 
 // marked concealed/transient for clipboard-history tools, and returns the
 // pasteboard change count that identifies this copy.
 func (h Helper) Copy(ctx context.Context, text string) (int, error) {
-	out, err := h.run(ctx, []byte(text), "copy")
+	return h.copy(ctx, text, "copy")
+}
+
+// Share is Copy without the this-Mac-only restriction: Universal Clipboard
+// takes the text to the user's nearby Apple devices (iPhone, iPad, other
+// Macs), where it stays a short while whatever this Mac does.
+func (h Helper) Share(ctx context.Context, text string) (int, error) {
+	return h.copy(ctx, text, "share")
+}
+
+func (h Helper) copy(ctx context.Context, text, cmd string) (int, error) {
+	out, err := h.run(ctx, []byte(text), cmd)
 	if err != nil {
 		return 0, err
 	}
