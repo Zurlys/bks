@@ -100,10 +100,18 @@ func TestCopyMarksAndClearIf(t *testing.T) {
 		}
 		return string(out)
 	}
-	n, err := h.Copy(ctx, "value-"+time.Now().String())
-	if err != nil && os.Getenv("CI") != "" {
+	// share (Universal Clipboard allowed) marks the copy just the same.
+	if _, err := h.Share(ctx, "shared-"+time.Now().String()); err != nil && os.Getenv("CI") != "" {
 		t.Skipf("no pasteboard server on this CI runner: %v", err)
+	} else if err != nil {
+		t.Fatal(err)
 	}
+	for _, want := range []string{"public.utf8-plain-text", "org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"} {
+		if !strings.Contains(types(), want) {
+			t.Fatalf("type %s missing after share:\n%s", want, types())
+		}
+	}
+	n, err := h.Copy(ctx, "value-"+time.Now().String())
 	if err != nil {
 		t.Fatal(err)
 	}

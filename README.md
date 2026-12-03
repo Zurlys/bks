@@ -36,7 +36,7 @@ Signed and notarized for Apple silicon and Intel; needs GnuPG ([GPG Suite](https
 - **Locks itself** on screen lock, screensaver, sleep, user switch, idle (5 min) and after 8 h — by restarting the process, so nothing decrypted stays in memory.
 - **Fuzzy search** over titles, usernames, URL hosts, tags and custom fields (never secret ones): `jane doe corp` finds `jane.doe@corp.example`; accents don't matter; `#work` searches tags. Secrets are never searched.
 - **One-time codes (TOTP)** shown live with a countdown; copy the current code with `ctrl-o`.
-- **A careful clipboard.** Copies stay on this Mac (no Universal Clipboard), are marked so clipboard-history tools skip them, and are cleared after 30 s — only if nothing else was copied since.
+- **A careful clipboard.** Copies stay on this Mac (no Universal Clipboard), are marked so clipboard-history tools skip them, and are cleared after 30 s — only if nothing else was copied since. When you need a value on your iPhone, press `ctrl-t` first: that one copy goes through Universal Clipboard.
 - **Editing in the UI** with password history (earlier passwords stay viewable and copyable), a generator (random characters or EFF diceware words), and delete with confirmation.
 - **Several Macs.** Edits from different Macs are merged; an older file arriving through sync cannot roll anything back; conflict copies from iCloud, Syncthing and Dropbox are merged and removed.
 - **1Password import** from a `.1pux` export, with a dry run that never shows secrets.

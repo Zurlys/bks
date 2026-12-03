@@ -4,6 +4,10 @@ All notable changes to bks. The format follows [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+### Added
+
+- `ctrl-t` sends one copy to your iPhone through Universal Clipboard: `ctrl-t` `enter` the password, `ctrl-t` `u` the username, `ctrl-t` `o` the one-time code, and in an entry's fields `ctrl-t` `enter` the selected field. Any other key after `ctrl-t` cancels; every other copy still stays on this Mac.
+
 ## [1.0.2] - 2026-12-02
 
 Security fixes from an audit; vaults and their format are unchanged. Upgrade with `brew upgrade --cask bks`.

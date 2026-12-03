@@ -16,14 +16,20 @@ import (
 )
 
 type copyCall struct {
-	value string
-	after time.Duration
+	value  string
+	after  time.Duration
+	shared bool // Share (Universal Clipboard), not Copy
 }
 
 type fakeClipboard struct{ calls []copyCall }
 
 func (f *fakeClipboard) Copy(v string, after time.Duration) error {
-	f.calls = append(f.calls, copyCall{v, after})
+	f.calls = append(f.calls, copyCall{v, after, false})
+	return nil
+}
+
+func (f *fakeClipboard) Share(v string, after time.Duration) error {
+	f.calls = append(f.calls, copyCall{v, after, true})
 	return nil
 }
 
@@ -155,6 +161,68 @@ func TestSecretsHiddenUntilRevealed(t *testing.T) {
 	h.key(tea.KeyEsc) // back to the list hides it at once
 	if strings.Contains(h.m.View(), h.pw["GitHub"]) {
 		t.Fatal("password visible after leaving the detail pane")
+	}
+}
+
+// ctrl-t, then the key that would copy, shares it through Universal
+// Clipboard; any other key cancels, and ordinary copies stay on this Mac.
+func TestShareToIPhone(t *testing.T) {
+	h := newHarness(t)
+	h.typ("github")
+	tp, _ := otp.Parse(otpURI)
+	last := func() copyCall {
+		t.Helper()
+		if len(h.clip.calls) == 0 {
+			t.Fatal("nothing copied")
+		}
+		return h.clip.calls[len(h.clip.calls)-1]
+	}
+
+	h.key(tea.KeyCtrlT)
+	if v := h.m.View(); !strings.Contains(v, "Share with your iPhone") || !strings.Contains(v, "any other key cancels") {
+		t.Fatalf("ctrl-t prompt not shown:\n%s", v)
+	}
+	h.key(tea.KeyEnter)
+	if c := last(); c.value != h.pw["GitHub"] || !c.shared || c.after != 30*time.Second {
+		t.Fatalf("ctrl-t enter = %+v, want the shared password", c)
+	}
+	if v := h.m.View(); !strings.Contains(v, "password shared with your Apple devices") {
+		t.Fatalf("shared status not shown:\n%s", v)
+	}
+
+	h.key(tea.KeyCtrlT)
+	h.typ("u")
+	if c := last(); c.value != "jonas" || !c.shared {
+		t.Fatalf("ctrl-t u = %+v", c)
+	}
+	h.key(tea.KeyCtrlT)
+	h.key(tea.KeyCtrlO) // ctrl held down works too
+	if c := last(); c.value != tp.Code(h.clock.now()) || !c.shared {
+		t.Fatalf("ctrl-t ctrl-o = %+v", c)
+	}
+
+	n := len(h.clip.calls)
+	h.key(tea.KeyCtrlT)
+	h.typ("x")
+	if len(h.clip.calls) != n || !strings.Contains(h.m.View(), "not shared") {
+		t.Fatal("another key after ctrl-t did not cancel")
+	}
+	if h.m.query.Value() != "github" {
+		t.Fatalf("the cancelling key reached the search: %q", h.m.query.Value())
+	}
+	h.key(tea.KeyEnter) // plain enter again: this Mac only
+	if c := last(); c.shared {
+		t.Fatal("enter after a cancelled ctrl-t shared")
+	}
+
+	// In the fields view ctrl-t enter shares the selected field.
+	h.key(tea.KeyTab)
+	h.key(tea.KeyDown)
+	h.key(tea.KeyDown) // username, password, one-time
+	h.key(tea.KeyCtrlT)
+	h.key(tea.KeyEnter)
+	if c := last(); c.value != tp.Code(h.clock.now()) || !c.shared {
+		t.Fatalf("ctrl-t enter on the one-time row = %+v", c)
 	}
 }
 

@@ -35,6 +35,9 @@ const maxPaste = 1 << 20
 // Clipboard copies a value and arranges for it to be cleared.
 type Clipboard interface {
 	Copy(value string, clearAfter time.Duration) error
+	// Share copies a value that Universal Clipboard may take to the user's
+	// nearby Apple devices; the clear reaches this Mac only.
+	Share(value string, clearAfter time.Duration) error
 }
 
 // System is the macOS clipboard, cleared by a detached bks process so the
@@ -52,8 +55,23 @@ func (s System) Concealed() bool { return s.Helper != nil }
 
 // Copy puts value on the clipboard and starts the delayed clear.
 func (s System) Copy(value string, clearAfter time.Duration) error {
+	return s.put(value, clearAfter, false)
+}
+
+// Share is Copy without keeping the value on this Mac: Universal Clipboard
+// may take it to the user's iPhone, iPad and other Macs. Without the helper
+// every copy is already shared that way.
+func (s System) Share(value string, clearAfter time.Duration) error {
+	return s.put(value, clearAfter, true)
+}
+
+func (s System) put(value string, clearAfter time.Duration, shared bool) error {
 	if s.Helper != nil {
-		n, err := s.Helper.Copy(context.Background(), value)
+		put := s.Helper.Copy
+		if shared {
+			put = s.Helper.Share
+		}
+		n, err := put(context.Background(), value)
 		if err != nil {
 			return err
 		}
